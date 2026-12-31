@@ -78,3 +78,22 @@ Issue و Pull Request خوش‌آمد است. برای گزارش باگ، نس�
 
 [MIT](LICENSE) — ساخته‌شده توسط [Hossein Pira](https://github.com/frank-vpl)
 
+
+## 🔐 ساخت و انتشار با GitHub Actions
+
+workflow انتشار (`.github/workflows/release.yml`) با ورودی‌های `version`/`publish`/`prerelease` اجرا می‌شود و دو خروجی می‌سازد: **APK یونیورسال امضاشدهٔ اندروید** و **tar آفلاین لینوکس بک‌اند** (`baam-<version>-offline-linux.tar.gz`)، همراه چک‌سام.
+
+برای امضای پایدار، اول workflow ساخت کی‌استور (`.github/workflows/keystore.yml`) را اجرا کنید، آرتیفکت یک‌روزه را دانلود کنید و چهار مقدار `secrets.txt` را در **Settings → Secrets and variables → Actions** بگذارید؛ بعد آرتیفکت را حذف کنید. اگر سکرت کی‌استور نباشد، انتشار با کی‌استور موقت CI امضا می‌شود و امضا در انتشار بعدی عوض می‌شود.
+
+| Secret | کاربرد |
+|---|---|
+| `KEYSTORE_BASE64` | کی‌استور انتشار به‌صورت base64 |
+| `KEYSTORE_PASSWORD` | رمز کی‌استور |
+| `KEY_ALIAS` | نام کلید (پیش‌فرض `baam`) |
+| `KEY_PASSWORD` | رمز کلید |
+| `SERVER_URL` | آدرس پیش‌فرض سرور داخل اپ (مثلاً `https://chat.example.com`) |
+| `FIREBASE_APP_ID` | شناسهٔ اپ فایربیس برای پوش FCM |
+| `FIREBASE_API_KEY` | کلید API فایربیس |
+| `FIREBASE_PROJECT_ID` | شناسهٔ پروژهٔ فایربیس |
+
+اگر هر سه سکرت فایربیس ست باشند نسخهٔ GMS با FCM ساخته می‌شود، وگرنه نسخهٔ FOSS بدون سرویس‌های گوگل. آدرس سرور داخل خود اپ هم قابل تغییر است.
