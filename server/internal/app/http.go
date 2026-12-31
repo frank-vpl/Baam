@@ -1,0 +1,526 @@
+package app
+
+import (
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+func (a *App) Handler() http.Handler {
+	m := http.NewServeMux()
+	route := func(method, path string, h func(http.ResponseWriter, *http.Request, User)) {
+		m.HandleFunc(method+" /v1"+path, a.wrap(true, h))
+	}
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		db, e := a.DB.DB()
+		if e != nil || db.PingContext(r.Context()) != nil {
+			respond(w, 503, map[string]bool{"ok": false})
+			return
+		}
+		respond(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/auth/register", a.wrap(false, a.register))
+	m.HandleFunc("POST /v1/auth/login", a.wrap(false, a.login))
+	route("POST", "/auth/logout", func(w http.ResponseWriter, r *http.Request, u User) {
+		check(a.DB.Delete(&Session{}, "id = ?", tokenHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))).Error)
+		a.Hub.Disconnect(u.ID)
+		respond(w, 200, map[string]bool{"ok": true})
+	})
+	route("GET", "/me", func(w http.ResponseWriter, r *http.Request, u User) {
+		respond(w, 200, map[string]any{"user": u, "role": a.userRole(u), "limits": a.limitsFor(u)})
+	})
+	route("PATCH", "/me", a.editMe)
+	route("GET", "/users/lookup", func(w http.ResponseWriter, r *http.Request, u User) {
+		v := a.lookup(r.URL.Query().Get("identity"))
+		respond(w, 200, publicUser(v))
+	})
+	route("GET", "/conversations", a.conversations)
+	route("POST", "/conversations", a.createConversation)
+	route("POST", "/conversations/join", a.join)
+	route("GET", "/conversations/{id}", func(w http.ResponseWriter, r *http.Request, u User) {
+		c, m := a.member(u, id(r))
+		respond(w, 200, map[string]any{"conversation": a.conversationView(c, u), "member": m})
+	})
+	route("PATCH", "/conversations/{id}", a.editConversation)
+	route("DELETE", "/conversations/{id}", a.deleteConversation)
+	route("POST", "/conversations/{id}/transfer", a.transfer)
+	route("GET", "/conversations/{id}/members", a.members)
+	route("PATCH", "/conversations/{id}/members/{user}", a.editMember)
+	route("DELETE", "/conversations/{id}/members/{user}", a.removeMember)
+	route("POST", "/conversations/{id}/invite", a.invite)
+	route("GET", "/invitations", a.invitations)
+	route("POST", "/invitations/{id}", a.answerInvitation)
+	route("GET", "/search", a.search)
+	route("GET", "/explore", a.explore)
+	route("GET", "/conversations/{id}/messages", a.messages)
+	route("POST", "/conversations/{id}/messages", a.sendMessage)
+	route("PATCH", "/messages/{id}", a.editMessage)
+	route("DELETE", "/messages/{id}", a.deleteMessage)
+	route("PUT", "/messages/{id}/pin", a.pinMessage)
+	route("PUT", "/messages/{id}/reaction", a.react)
+	route("POST", "/messages/{id}/vote", a.vote)
+	route("POST", "/messages/{id}/poll/close", a.closePoll)
+	route("POST", "/conversations/{id}/read", a.markRead)
+	route("GET", "/conversations/{id}/pins", a.pins)
+	route("POST", "/media", a.upload)
+	route("GET", "/media/{id}", a.download)
+	route("PUT", "/me/avatar", a.setAvatar)
+	route("DELETE", "/me/avatar", a.setAvatar)
+	route("GET", "/contacts", a.contacts)
+	route("POST", "/contacts", a.addContact)
+	route("DELETE", "/contacts/{id}", func(w http.ResponseWriter, r *http.Request, u User) {
+		check(a.DB.Delete(&Contact{}, "owner_id = ? AND user_id = ?", u.ID, id(r)).Error)
+		respond(w, 200, map[string]bool{"ok": true})
+	})
+	route("GET", "/blocks", func(w http.ResponseWriter, r *http.Request, u User) {
+		var bs []Block
+		check(a.DB.Where("owner_id = ?", u.ID).Limit(100).Find(&bs).Error)
+		respond(w, 200, bs)
+	})
+	route("PUT", "/blocks/{id}", a.blockUser)
+	route("DELETE", "/blocks/{id}", func(w http.ResponseWriter, r *http.Request, u User) {
+		check(a.DB.Delete(&Block{}, "owner_id = ? AND user_id = ?", u.ID, id(r)).Error)
+		respond(w, 200, map[string]bool{"ok": true})
+	})
+	route("GET", "/stories", a.stories)
+	route("POST", "/stories", a.createStory)
+	route("DELETE", "/stories/{id}", a.deleteStory)
+	route("POST", "/reports", a.report)
+	route("GET", "/notifications", a.notifications)
+	route("PUT", "/devices/{device}", a.registerDevice)
+	route("DELETE", "/devices/{device}", func(w http.ResponseWriter, r *http.Request, u User) {
+		check(a.DB.Delete(&Device{}, "id = ? AND user_id = ?", r.PathValue("device"), u.ID).Error)
+		respond(w, 200, map[string]bool{"ok": true})
+	})
+	route("GET", "/socket", a.socket)
+	route("GET", "/admin/users", a.adminUsers)
+	route("PATCH", "/admin/users/{id}", a.adminUser)
+	route("DELETE", "/admin/users/{id}", a.adminDeleteUser)
+	route("GET", "/admin/roles", a.roles)
+	route("POST", "/admin/roles", a.editRole)
+	route("PUT", "/admin/roles/{id}", a.editRole)
+	route("DELETE", "/admin/roles/{id}", a.deleteRole)
+	route("GET", "/admin/settings", func(w http.ResponseWriter, r *http.Request, u User) {
+		a.require(u, "admin.settings")
+		respond(w, 200, a.limit())
+	})
+	route("PUT", "/admin/settings", a.settings)
+	route("POST", "/admin/retention", a.retention)
+	route("GET", "/admin/reports", a.reports)
+	route("PATCH", "/admin/reports/{id}", a.closeReport)
+	route("PATCH", "/admin/conversations/{id}", a.adminConversation)
+	route("GET", "/admin/audit", func(w http.ResponseWriter, r *http.Request, u User) {
+		a.require(u, "admin.settings")
+		var xs []Audit
+		q := a.DB.Order("id DESC").Limit(limit(r))
+		if v := cursor(r, "before"); v > 0 {
+			q = q.Where("id < ?", v)
+		}
+		check(q.Find(&xs).Error)
+		respond(w, 200, xs)
+	})
+	return m
+}
+func (a *App) authSlot(r *http.Request) func() {
+	if !a.rate("auth:"+a.ip(r), 15, time.Minute) {
+		fail(429, "too many login attempts")
+	}
+	select {
+	case a.authSlots <- struct{}{}:
+		return func() { <-a.authSlots }
+	default:
+		fail(429, "server busy, retry shortly")
+	}
+	return nil
+}
+func (a *App) register(w http.ResponseWriter, r *http.Request, _ User) {
+	done := a.authSlot(r)
+	defer done()
+	var b struct{ Email, Username, Name, Password string }
+	decode(r, &b)
+	b.Email = normalizeIdentity(b.Email)
+	b.Username = normalizeIdentity(b.Username)
+	if !validEmail(b.Email) || !usernameRE.MatchString(b.Username) || !validName(b.Name, 100) || !validPassword(b.Password) {
+		fail(400, "invalid registration; password requires at least 10 characters")
+	}
+	u := User{Email: b.Email, Username: b.Username, Name: b.Name, Password: hashPassword(b.Password), RoleID: 2, AllowInvites: true}
+	if e := a.DB.Create(&u).Error; e != nil {
+		fail(409, "email or username unavailable")
+	}
+	a.newSession(w, u)
+}
+func (a *App) login(w http.ResponseWriter, r *http.Request, _ User) {
+	done := a.authSlot(r)
+	defer done()
+	var b struct{ Email, Password string }
+	decode(r, &b)
+	var u User
+	e := a.DB.Where("email = ?", normalizeIdentity(b.Email)).First(&u).Error
+	if e != nil || u.Banned || !passwordOK(u.Password, b.Password) {
+		fail(401, "invalid credentials")
+	}
+	a.newSession(w, u)
+}
+func (a *App) newSession(w http.ResponseWriter, u User) {
+	token := randomToken(32)
+	check(a.DB.Create(&Session{ID: tokenHash(token), UserID: u.ID, ExpiresAt: time.Now().Add(30 * 24 * time.Hour)}).Error)
+	respond(w, 200, map[string]any{"token": token, "user": u, "role": a.userRole(u)})
+}
+func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
+	var b struct {
+		Name         *string
+		Username     *string
+		AllowInvites *bool  `json:"allow_invites"`
+		OldPassword  string `json:"old_password"`
+		Password     string
+	}
+	decode(r, &b)
+	values := map[string]any{}
+	if b.Name != nil {
+		if !validName(*b.Name, 100) {
+			fail(400, "invalid name")
+		}
+		values["name"] = *b.Name
+	}
+	if b.Username != nil {
+		s := normalizeIdentity(*b.Username)
+		if !usernameRE.MatchString(s) {
+			fail(400, "invalid username")
+		}
+		values["username"] = s
+	}
+	if b.AllowInvites != nil {
+		values["allow_invites"] = *b.AllowInvites
+	}
+	if b.Password != "" {
+		if !passwordOK(u.Password, b.OldPassword) || !validPassword(b.Password) {
+			fail(400, "invalid password")
+		}
+		values["password"] = hashPassword(b.Password)
+	}
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		if e := tx.Model(&u).Updates(values).Error; e != nil {
+			return e
+		}
+		if b.Password != "" {
+			return tx.Delete(&Session{}, "user_id = ?", u.ID).Error
+		}
+		return nil
+	}))
+	if b.Password != "" {
+		a.Hub.Disconnect(u.ID)
+	}
+	check(a.DB.First(&u, u.ID).Error)
+	respond(w, 200, u)
+}
+func (a *App) conversationView(c Conversation, u User) Conversation {
+	if c.Kind == "direct" {
+		var other Member
+		if a.DB.Where("conversation_id = ? AND user_id <> ?", c.ID, u.ID).First(&other).Error == nil {
+			var p User
+			if a.DB.First(&p, other.UserID).Error == nil {
+				c.Title = p.Name
+				c.AvatarID = p.AvatarID
+				c.Badge = p.Badge
+			}
+		}
+	}
+	return c
+}
+func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
+	var cs []Conversation
+	q := a.DB.Where("id IN (?)", a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ?", u.ID)).Order("id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("id < ?", v)
+	}
+	check(q.Find(&cs).Error)
+	for i := range cs {
+		cs[i] = a.conversationView(cs[i], u)
+	}
+	respond(w, 200, cs)
+}
+func (a *App) createConversation(w http.ResponseWriter, r *http.Request, u User) {
+	var b struct{ Kind, Visibility, Title, Slug, Identity string }
+	decode(r, &b)
+	c := Conversation{Kind: b.Kind, Visibility: b.Visibility, Title: b.Title, OwnerID: u.ID}
+	members := []uint64{u.ID}
+	if b.Kind == "direct" {
+		v := a.lookup(b.Identity)
+		if v.ID == u.ID || a.blocked(u.ID, v.ID) {
+			fail(403, "direct chat unavailable")
+		}
+		members = append(members, v.ID)
+		x, y := u.ID, v.ID
+		if x > y {
+			x, y = y, x
+		}
+		key := jsonString([]uint64{x, y})
+		c.DirectKey = &key
+		c.Visibility = "private"
+		c.Title = ""
+		var existing Conversation
+		if a.DB.Where("direct_key = ?", key).First(&existing).Error == nil {
+			respond(w, 200, a.conversationView(existing, u))
+			return
+		}
+	} else {
+		if !contains([]string{"group", "channel"}, b.Kind) || !contains([]string{"public", "private"}, b.Visibility) || !validName(b.Title, 100) {
+			fail(400, "invalid conversation")
+		}
+		a.require(u, "chat.create_"+b.Kind)
+		if b.Slug != "" {
+			slug := normalizeIdentity(b.Slug)
+			if !usernameRE.MatchString(slug) {
+				fail(400, "invalid slug")
+			}
+			c.Slug = &slug
+		}
+		if c.Visibility == "public" && c.Slug == nil {
+			fail(400, "public conversations require a slug")
+		}
+	}
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		if e := tx.Create(&c).Error; e != nil {
+			return e
+		}
+		for _, uid := range members {
+			if e := tx.Create(&Member{ConversationID: c.ID, UserID: uid, Permissions: "{}"}).Error; e != nil {
+				return e
+			}
+		}
+		return nil
+	}))
+	respond(w, 201, a.conversationView(c, u))
+}
+func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
+	c, m := a.member(u, id(r))
+	if c.Kind == "direct" {
+		fail(400, "direct chat metadata follows the user profile")
+	}
+	a.chatPermission(u, c, m, "edit_info")
+	var b struct {
+		Title      *string
+		Visibility *string
+		Slug       *string
+		AvatarID   *uint64 `json:"avatar_id"`
+	}
+	decode(r, &b)
+	if b.Title != nil {
+		if !validName(*b.Title, 100) {
+			fail(400, "invalid title")
+		}
+		c.Title = *b.Title
+	}
+	if b.Slug != nil {
+		s := normalizeIdentity(*b.Slug)
+		if s != "" && !usernameRE.MatchString(s) {
+			fail(400, "invalid slug")
+		}
+		c.Slug = nil
+		if s != "" {
+			c.Slug = &s
+		}
+	}
+	if b.Visibility != nil {
+		if !contains([]string{"public", "private"}, *b.Visibility) {
+			fail(400, "invalid visibility")
+		}
+		c.Visibility = *b.Visibility
+	}
+	if c.Visibility == "public" && c.Slug == nil {
+		fail(400, "public slug required")
+	}
+	if c.Visibility == "private" {
+		c.Explore = false
+	}
+	if b.AvatarID != nil {
+		c.AvatarID = a.avatarID(u, *b.AvatarID)
+	}
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		if b.AvatarID != nil && *b.AvatarID != 0 {
+			var f Media
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND purpose = ? AND removed = ?", *b.AvatarID, u.ID, "avatar", false).First(&f).Error; e != nil {
+				return APIError{400, "avatar unavailable"}
+			}
+		}
+		return tx.Save(&c).Error
+	}))
+	a.broadcast(c.ID, "conversation.updated", map[string]any{"conversation_id": c.ID})
+	respond(w, 200, c)
+}
+func (a *App) deleteConversation(w http.ResponseWriter, r *http.Request, u User) {
+	c, _ := a.member(u, id(r))
+	if c.OwnerID != u.ID || c.Kind == "direct" {
+		fail(403, "only the owner can delete a group or channel")
+	}
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		var ms []Message
+		if e := tx.Where("conversation_id = ?", c.ID).Find(&ms).Error; e != nil {
+			return e
+		}
+		for _, m := range ms {
+			if e := purgeMessage(tx, m.ID); e != nil {
+				return e
+			}
+		}
+		for _, model := range []any{&Member{}, &Invitation{}, &Pin{}, &Notification{}} {
+			if e := tx.Delete(model, "conversation_id = ?", c.ID).Error; e != nil {
+				return e
+			}
+		}
+		return tx.Delete(&c).Error
+	}))
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) members(w http.ResponseWriter, r *http.Request, u User) {
+	c, _ := a.member(u, id(r))
+	var ms []Member
+	q := a.DB.Where("conversation_id = ?", c.ID).Order("user_id ASC").Limit(limit(r))
+	if v := cursor(r, "after"); v > 0 {
+		q = q.Where("user_id > ?", v)
+	}
+	check(q.Find(&ms).Error)
+	result := []any{}
+	for _, m := range ms {
+		var p User
+		_ = a.DB.First(&p, m.UserID).Error
+		result = append(result, map[string]any{"member": m, "user": publicUser(p)})
+	}
+	respond(w, 200, result)
+}
+func (a *App) editMember(w http.ResponseWriter, r *http.Request, u User) {
+	c, m := a.member(u, id(r))
+	target := parseID(r.PathValue("user"))
+	var b struct {
+		Permissions map[string]bool
+		Muted       *bool
+	}
+	decode(r, &b)
+	if b.Muted != nil {
+		if target != u.ID {
+			fail(403, "only your mute setting can be changed")
+		}
+		check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).Update("muted", *b.Muted).Error)
+		respond(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if c.Kind == "direct" || target == c.OwnerID {
+		fail(403, "owner permissions cannot be edited")
+	}
+	a.chatPermission(u, c, m, "manage_admins")
+	for k, v := range b.Permissions {
+		if !contains(chatPermissions, k) || (v && u.ID != c.OwnerID && !perms(m.Permissions)[k]) {
+			fail(403, "cannot grant this permission")
+		}
+	}
+	res := a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, target).Update("permissions", jsonString(b.Permissions))
+	check(res.Error)
+	if res.RowsAffected == 0 {
+		fail(404, "member not found")
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) removeMember(w http.ResponseWriter, r *http.Request, u User) {
+	c, m := a.member(u, id(r))
+	target := parseID(r.PathValue("user"))
+	if c.Kind == "direct" || target == c.OwnerID {
+		fail(403, "owner must transfer ownership before leaving")
+	}
+	if target != u.ID {
+		a.chatPermission(u, c, m, "remove_members")
+	}
+	check(a.DB.Delete(&Member{}, "conversation_id = ? AND user_id = ?", c.ID, target).Error)
+	a.Hub.Disconnect(target)
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) invite(w http.ResponseWriter, r *http.Request, u User) {
+	c, m := a.member(u, id(r))
+	if c.Kind == "direct" {
+		fail(400, "cannot invite into a direct chat")
+	}
+	a.chatPermission(u, c, m, "invite")
+	var b struct{ Identity string }
+	decode(r, &b)
+	v := a.lookup(b.Identity)
+	if !v.AllowInvites || a.blocked(u.ID, v.ID) {
+		fail(403, "invitations disabled")
+	}
+	var count int64
+	check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, v.ID).Count(&count).Error)
+	if count > 0 {
+		fail(409, "already a member")
+	}
+	inv := Invitation{ConversationID: c.ID, UserID: v.ID, InviterID: u.ID}
+	check(a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&inv).Error)
+	a.Hub.Emit(v.ID, map[string]any{"type": "invitation.created"})
+	respond(w, 201, inv)
+}
+func (a *App) invitations(w http.ResponseWriter, r *http.Request, u User) {
+	var xs []Invitation
+	q := a.DB.Where("user_id = ?", u.ID).Order("id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("id < ?", v)
+	}
+	check(q.Find(&xs).Error)
+	respond(w, 200, xs)
+}
+func (a *App) answerInvitation(w http.ResponseWriter, r *http.Request, u User) {
+	var inv Invitation
+	if a.DB.Where("id = ? AND user_id = ?", id(r), u.ID).First(&inv).Error != nil {
+		fail(404, "invitation not found")
+	}
+	var b struct{ Accept bool }
+	decode(r, &b)
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		if b.Accept {
+			var c Conversation
+			if e := tx.First(&c, inv.ConversationID).Error; e != nil {
+				return e
+			}
+			if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Member{ConversationID: inv.ConversationID, UserID: u.ID, Permissions: "{}"}).Error; e != nil {
+				return e
+			}
+		}
+		return tx.Delete(&inv).Error
+	}))
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) join(w http.ResponseWriter, r *http.Request, u User) {
+	var b struct{ Slug string }
+	decode(r, &b)
+	var c Conversation
+	if a.DB.Where("slug = ? AND visibility = ?", normalizeIdentity(b.Slug), "public").First(&c).Error != nil {
+		fail(404, "public conversation not found")
+	}
+	if a.blocked(u.ID, c.OwnerID) {
+		fail(403, "join unavailable")
+	}
+	check(a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&Member{ConversationID: c.ID, UserID: u.ID, Permissions: "{}"}).Error)
+	respond(w, 200, c)
+}
+func (a *App) search(w http.ResponseWriter, r *http.Request, u User) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if utf8.RuneCountInString(q) < 2 {
+		fail(400, "enter at least two characters")
+	}
+	var cs []Conversation
+	query := a.DB.Where("visibility = ? AND (LOWER(title) LIKE ? OR slug LIKE ?)", "public", "%"+q+"%", "%"+q+"%").Order("id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		query = query.Where("id < ?", v)
+	}
+	check(query.Find(&cs).Error)
+	respond(w, 200, cs)
+}
+func (a *App) explore(w http.ResponseWriter, r *http.Request, u User) {
+	var cs []Conversation
+	q := a.DB.Where("visibility = ? AND explore = ?", "public", true).Order("id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("id < ?", v)
+	}
+	check(q.Find(&cs).Error)
+	respond(w, 200, cs)
+}

@@ -1,0 +1,438 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type harness struct {
+	a                      *App
+	t                      *testing.T
+	owner, one, two, three string
+	users                  []User
+}
+
+func setup(t *testing.T) *harness {
+	t.Helper()
+	var db *gorm.DB
+	var e error
+	c := Config{Driver: "sqlite", Storage: t.TempDir(), Key: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
+	if dsn := os.Getenv("TEST_DB_DSN"); dsn != "" {
+		c.Driver = os.Getenv("TEST_DB_DRIVER")
+		c.DSN = dsn
+		a, err := Open(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db = a.DB
+		for _, model := range []any{&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}} {
+			_ = db.Migrator().DropTable(model)
+		}
+	} else {
+		db, e = gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "test.db")), &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	a, e := New(db, c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = a.Migrate(); e != nil {
+		t.Fatal(e)
+	}
+	h := &harness{a: a, t: t}
+	for i, name := range []string{"owner", "alice", "bob", "carol"} {
+		role := uint64(2)
+		if i == 0 {
+			role = 1
+		}
+		u := User{Email: name + "@example.org", Username: name, Name: name, RoleID: role, Password: hashPassword("long-password-123"), AllowInvites: true}
+		if e = a.DB.Create(&u).Error; e != nil {
+			t.Fatal(e)
+		}
+		token := randomToken(32)
+		if e = a.DB.Create(&Session{ID: tokenHash(token), UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)}).Error; e != nil {
+			t.Fatal(e)
+		}
+		h.users = append(h.users, u)
+		switch i {
+		case 0:
+			h.owner = token
+		case 1:
+			h.one = token
+		case 2:
+			h.two = token
+		case 3:
+			h.three = token
+		}
+	}
+	return h
+}
+func (h *harness) call(token, method, path string, body any, status int) json.RawMessage {
+	h.t.Helper()
+	var b io.Reader
+	if body != nil {
+		data, e := json.Marshal(body)
+		if e != nil {
+			h.t.Fatal(e)
+		}
+		b = bytes.NewReader(data)
+	}
+	r := httptest.NewRequest(method, "/v1"+path, b)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Code != status {
+		h.t.Fatalf("%s %s: got %d want %d: %s", method, path, w.Code, status, w.Body.String())
+	}
+	return w.Body.Bytes()
+}
+func object(b []byte) map[string]any { v := map[string]any{}; _ = json.Unmarshal(b, &v); return v }
+func mid(b []byte) uint64            { return uint64(object(b)["id"].(float64)) }
+func (h *harness) direct() uint64 {
+	return mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "direct", "identity": "bob"}, 201))
+}
+func (h *harness) send(cid uint64, client, body string) uint64 {
+	return mid(h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/messages", cid), map[string]any{"kind": "text", "body": body, "client_id": client}, 201))
+}
+func TestMessagesPaginationAuthorizationAndEncryption(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	ids := []uint64{}
+	for i := 0; i < 5; i++ {
+		ids = append(ids, h.send(cid, fmt.Sprintf("message-%d", i), fmt.Sprintf("سلام %d", i)))
+	}
+	path := fmt.Sprintf("/conversations/%d/messages", cid)
+	h.call(h.three, "GET", path, nil, 404)
+	var first []map[string]any
+	_ = json.Unmarshal(h.call(h.two, "GET", path+"?limit=2", nil, 200), &first)
+	if len(first) != 2 || uint64(first[0]["id"].(float64)) != ids[4] {
+		t.Fatal(first)
+	}
+	var next []map[string]any
+	_ = json.Unmarshal(h.call(h.two, "GET", fmt.Sprintf("%s?limit=2&before=%d", path, ids[3]), nil, 200), &next)
+	if len(next) != 2 || uint64(next[0]["id"].(float64)) != ids[2] {
+		t.Fatal(next)
+	}
+	h.call(h.one, "POST", path, map[string]any{"kind": "text", "body": "duplicate", "client_id": "message-0"}, 200)
+	var total int64
+	h.a.DB.Model(&Message{}).Count(&total)
+	if total != 5 {
+		t.Fatal("idempotency failed")
+	}
+	var m Message
+	h.a.DB.First(&m, ids[0])
+	if strings.Contains(m.Body, "سلام") || h.a.unseal(m.Body) != "سلام 0" {
+		t.Fatal("plaintext persisted")
+	}
+	h.call(h.two, "PATCH", fmt.Sprintf("/messages/%d", ids[0]), map[string]any{"body": "hacked"}, 403)
+	h.call(h.one, "PATCH", fmt.Sprintf("/messages/%d", ids[0]), map[string]any{"body": "ویرایش", "caption": ""}, 200)
+	h.call(h.two, "DELETE", fmt.Sprintf("/messages/%d?scope=self", ids[0]), nil, 200)
+	var all []any
+	_ = json.Unmarshal(h.call(h.two, "GET", path, nil, 200), &all)
+	if len(all) != 4 {
+		t.Fatal("hide failed")
+	}
+	h.call(h.one, "DELETE", fmt.Sprintf("/messages/%d?scope=all", ids[1]), nil, 200)
+	h.call(h.three, "GET", fmt.Sprintf("/media/%d", 1), nil, 404)
+}
+func TestInvitationsPrivacyAndChannelPermissions(t *testing.T) {
+	h := setup(t)
+	cid := mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "channel", "title": "خصوصی", "visibility": "private", "slug": "private_test"}, 201))
+	path := fmt.Sprintf("/conversations/%d", cid)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "private_test"}, 404)
+	h.call(h.three, "POST", path+"/invite", map[string]string{"identity": "bob"}, 404)
+	h.call(h.two, "PATCH", "/me", map[string]bool{"allow_invites": false}, 200)
+	h.call(h.one, "POST", path+"/invite", map[string]string{"identity": "bob"}, 403)
+	h.call(h.two, "PATCH", "/me", map[string]bool{"allow_invites": true}, 200)
+	inv := mid(h.call(h.one, "POST", path+"/invite", map[string]string{"identity": "bob@example.org"}, 201))
+	h.call(h.two, "GET", path, nil, 404)
+	h.call(h.two, "POST", fmt.Sprintf("/invitations/%d", inv), map[string]bool{"accept": true}, 200)
+	h.call(h.two, "POST", path+"/messages", map[string]string{"client_id": "channel-01", "kind": "text", "body": "no permission"}, 403)
+	h.call(h.one, "PATCH", fmt.Sprintf("%s/members/%d", path, h.users[2].ID), map[string]any{"permissions": map[string]bool{"post": true}}, 200)
+	h.call(h.two, "POST", path+"/messages", map[string]string{"client_id": "channel-02", "kind": "text", "body": "allowed"}, 201)
+	h.call(h.two, "PATCH", fmt.Sprintf("%s/members/%d", path, h.users[1].ID), map[string]any{"permissions": map[string]bool{"manage_admins": true}}, 403)
+	h.call(h.one, "PATCH", path, map[string]any{"visibility": "public"}, 200)
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", cid), map[string]any{"explore": true, "badge": "pink"}, 200)
+	h.call(h.one, "POST", path+"/messages", map[string]any{"client_id": "channel-poll", "kind": "poll", "body": "گزینه؟", "options": []string{"الف", "ب"}}, 201)
+	var poll Message
+	h.a.DB.Where("kind = ?", "poll").First(&poll)
+	h.call(h.two, "POST", fmt.Sprintf("/messages/%d/vote", poll.ID), map[string]int{"choice": 1}, 200)
+	h.call(h.two, "POST", fmt.Sprintf("/messages/%d/vote", poll.ID), map[string]int{"choice": 0}, 200)
+	var votes int64
+	h.a.DB.Model(&Vote{}).Count(&votes)
+	if votes != 1 {
+		t.Fatal("duplicate vote")
+	}
+}
+func TestRolesOwnerSafetyAndRevocation(t *testing.T) {
+	h := setup(t)
+	h.call(h.one, "GET", "/admin/users", nil, 403)
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", h.users[0].ID), map[string]bool{"banned": true}, 409)
+	role := mid(h.call(h.owner, "POST", "/admin/roles", map[string]any{"name": "restricted", "permissions": map[string]bool{"chat.send": true}, "limits": map[string]int{"text": 4}}, 200))
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", h.users[1].ID), map[string]any{"role_id": role, "badge": "red"}, 200)
+	h.call(h.one, "GET", "/me", nil, 401)
+	h.one = stringField(h.call("", "POST", "/auth/login", map[string]string{"email": "alice@example.org", "password": "long-password-123"}, 200), "token")
+	h.call(h.one, "POST", "/admin/roles", map[string]any{"name": "evil", "permissions": map[string]bool{"admin.users": true}}, 403)
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/roles/%d", role), nil, 409)
+}
+func stringField(b []byte, k string) string { return object(b)[k].(string) }
+func TestEncryptedMediaRangeAndTamper(t *testing.T) {
+	h := setup(t)
+	data := bytes.Repeat([]byte("0123456789abcdef"), 10000)
+	f, e := os.CreateTemp(h.a.Config.Storage, "encrypted-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	size, e := h.a.writeEncrypted(f, bytes.NewReader(data), 77, int64(len(data)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	_ = f.Close()
+	m := Media{ID: 77, Path: filepath.Base(f.Name()), Size: size}
+	reader, e := h.a.openEncrypted(m)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = reader.Seek(chunkSize-10, io.SeekStart); e != nil {
+		t.Fatal(e)
+	}
+	part := make([]byte, 200)
+	if _, e = io.ReadFull(reader, part); e != nil || !bytes.Equal(part, data[chunkSize-10:chunkSize+190]) {
+		t.Fatal("range failed", e)
+	}
+	_ = reader.Close()
+	raw, _ := os.ReadFile(f.Name())
+	if bytes.Contains(raw, data[:100]) {
+		t.Fatal("plaintext file")
+	}
+	raw[headerSize+20] ^= 1
+	_ = os.WriteFile(f.Name(), raw, 0600)
+	reader, e = h.a.openEncrypted(m)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer reader.Close()
+	if _, e = reader.Read(make([]byte, 10)); e == nil {
+		t.Fatal("tampering accepted")
+	}
+}
+func TestRetentionProtectsAvatarsAndKeepsRecentReferences(t *testing.T) {
+	for _, mode := range []string{"messages", "files", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			h := setup(t)
+			cid := h.direct()
+			old := time.Now().Add(-30 * 24 * time.Hour)
+			files := []Media{}
+			for i, purpose := range []string{"avatar", "attachment", "attachment"} {
+				m := Media{OwnerID: h.users[1].ID, Kind: "image", Purpose: purpose, Name: fmt.Sprintf("%d.jpg", i), Path: fmt.Sprintf("%d.bin", i), Size: 1, CreatedAt: old}
+				if e := h.a.DB.Create(&m).Error; e != nil {
+					t.Fatal(e)
+				}
+				_ = os.WriteFile(filepath.Join(h.a.Config.Storage, m.Path), []byte{1}, 0600)
+				files = append(files, m)
+			}
+			h.a.DB.Model(&User{}).Where("id = ?", h.users[1].ID).Update("avatar_id", files[0].ID)
+			m := Message{ConversationID: cid, SenderID: h.users[1].ID, ClientID: "old-media", Kind: "image", CreatedAt: old}
+			h.a.DB.Create(&m)
+			h.a.DB.Create(&Attachment{MessageID: m.ID, MediaID: files[1].ID})
+			recent := Message{ConversationID: cid, SenderID: h.users[1].ID, ClientID: "new-media", Kind: "image"}
+			h.a.DB.Create(&recent)
+			h.a.DB.Create(&Attachment{MessageID: recent.ID, MediaID: files[2].ID})
+			preview, e := h.a.Prune(7, mode, true)
+			if e != nil || !preview.DryRun {
+				t.Fatal(e)
+			}
+			if _, e = h.a.Prune(7, mode, false); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = os.Stat(filepath.Join(h.a.Config.Storage, files[0].Path)); e != nil {
+				t.Fatal("avatar removed")
+			}
+			if _, e = os.Stat(filepath.Join(h.a.Config.Storage, files[2].Path)); e != nil {
+				t.Fatal("recent reference removed")
+			}
+			_, e = os.Stat(filepath.Join(h.a.Config.Storage, files[1].Path))
+			if mode == "messages" && e != nil {
+				t.Fatal("message-only removed file")
+			}
+			if mode != "messages" && !os.IsNotExist(e) {
+				t.Fatal("retention failed to unlink file")
+			}
+			var count int64
+			h.a.DB.Model(&Message{}).Where("id = ?", m.ID).Count(&count)
+			if mode == "files" && count != 1 {
+				t.Fatal("files-only removed message")
+			}
+			if mode != "files" && count != 0 {
+				t.Fatal("old message retained")
+			}
+		})
+	}
+}
+func TestAvatarUploadAndAuthenticatedDownload(t *testing.T) {
+	h := setup(t)
+	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+	img.Set(1, 1, color.RGBA{R: 100, A: 255})
+	var photo bytes.Buffer
+	_ = png.Encode(&photo, img)
+	var body bytes.Buffer
+	mp := multipart.NewWriter(&body)
+	part, _ := mp.CreateFormFile("file", "profile.png")
+	_, _ = part.Write(photo.Bytes())
+	_ = mp.Close()
+	r := httptest.NewRequest("POST", "/v1/media?purpose=avatar", &body)
+	r.Header.Set("Authorization", "Bearer "+h.one)
+	r.Header.Set("Content-Type", mp.FormDataContentType())
+	w := httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	fid := mid(w.Body.Bytes())
+	h.call(h.one, "PUT", "/me/avatar", map[string]uint64{"media_id": fid}, 200)
+	h.call(h.two, "GET", fmt.Sprintf("/media/%d", fid), nil, 200)
+	h.call("", "GET", fmt.Sprintf("/media/%d", fid), nil, 401)
+}
+func TestWebSocketFanoutAndNotificationInbox(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	srv := httptest.NewServer(h.a.Handler())
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	conn, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/socket", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + h.two}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.CloseNow()
+	_, _, e = conn.Read(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h.send(cid, "socket-msg-01", "notification")
+	_, data, e := conn.Read(ctx)
+	if e != nil || !bytes.Contains(data, []byte("message.created")) {
+		t.Fatal(e, string(data))
+	}
+	var ns []Notification
+	_ = json.Unmarshal(h.call(h.two, "GET", "/notifications", nil, 200), &ns)
+	if len(ns) != 1 || ns[0].ConversationID != cid {
+		t.Fatal("missing durable notification")
+	}
+}
+
+func TestStoryAudienceAndRoleTextLimit(t *testing.T) {
+	h := setup(t)
+	media := Media{OwnerID: h.users[1].ID, Purpose: "story", Kind: "image", Path: "story.bin", Size: 1}
+	if e := h.a.DB.Create(&media).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.call(h.one, "POST", "/stories", map[string]any{"media_id": media.ID, "caption": "فقط مخاطبان", "audience": "contacts"}, 201)
+	var before []any
+	_ = json.Unmarshal(h.call(h.two, "GET", "/stories", nil, 200), &before)
+	if len(before) != 0 {
+		t.Fatal("contacts story visible to stranger")
+	}
+	h.call(h.one, "POST", "/contacts", map[string]string{"identity": "bob@example.org"}, 201)
+	var after []any
+	_ = json.Unmarshal(h.call(h.two, "GET", "/stories", nil, 200), &after)
+	if len(after) != 1 {
+		t.Fatal("contact cannot see story")
+	}
+	h.call(h.two, "PUT", fmt.Sprintf("/blocks/%d", h.users[1].ID), nil, 200)
+	var blocked []any
+	_ = json.Unmarshal(h.call(h.two, "GET", "/stories", nil, 200), &blocked)
+	if len(blocked) != 0 {
+		t.Fatal("blocked author visible")
+	}
+	role := Role{Name: "short-text", Permissions: `{"chat.send":true}`, Limits: `{"text":4}`}
+	if e := h.a.DB.Create(&role).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.a.DB.Model(&User{}).Where("id = ?", h.users[3].ID).Update("role_id", role.ID)
+	h.call(h.three, "POST", "/stories", map[string]any{"media_id": media.ID, "audience": "public"}, 403)
+	cid := mid(h.call(h.one, "POST", "/conversations", map[string]string{"kind": "direct", "identity": "carol"}, 201))
+	h.call(h.three, "POST", fmt.Sprintf("/conversations/%d/messages", cid), map[string]string{"client_id": "too-long-message", "kind": "text", "body": "12345"}, 400)
+	h.call(h.three, "POST", fmt.Sprintf("/conversations/%d/messages", cid), map[string]string{"client_id": "fits-length-message", "kind": "text", "body": "۱۲۳۴"}, 201)
+}
+func TestAttachmentCountForwardAccessAndRange(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	ids := []uint64{}
+	for i := 0; i < 5; i++ {
+		m := Media{OwnerID: h.users[1].ID, Kind: "image", Purpose: "attachment", Name: "photo.png", MIME: "image/png", Path: fmt.Sprintf("photo-%d.bin", i)}
+		if e := h.a.DB.Create(&m).Error; e != nil {
+			t.Fatal(e)
+		}
+		f, e := os.Create(filepath.Join(h.a.Config.Storage, m.Path))
+		if e != nil {
+			t.Fatal(e)
+		}
+		data := []byte("example-photo-content")
+		m.Size, e = h.a.writeEncrypted(f, bytes.NewReader(data), m.ID, 100)
+		f.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		h.a.DB.Save(&m)
+		ids = append(ids, m.ID)
+	}
+	path := fmt.Sprintf("/conversations/%d/messages", cid)
+	h.call(h.one, "POST", path, map[string]any{"client_id": "five-images-rejected", "kind": "image", "media_ids": ids}, 400)
+	msg := mid(h.call(h.one, "POST", path, map[string]any{"client_id": "four-images-accepted", "kind": "image", "media_ids": ids[:4]}, 201))
+	h.call(h.two, "POST", path, map[string]any{"client_id": "stolen-file-rejected", "kind": "image", "media_ids": ids[:1]}, 403)
+	h.call(h.three, "GET", fmt.Sprintf("/media/%d", ids[0]), nil, 404)
+	r := httptest.NewRequest("GET", fmt.Sprintf("/v1/media/%d", ids[0]), nil)
+	r.Header.Set("Authorization", "Bearer "+h.two)
+	r.Header.Set("Range", "bytes=2-6")
+	w := httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Code != 206 || w.Body.String() != "ample" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	other := mid(h.call(h.one, "POST", "/conversations", map[string]string{"kind": "direct", "identity": "carol"}, 201))
+	h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/messages", other), map[string]any{"client_id": "forward-four-photos", "forward_id": msg}, 201)
+	h.call(h.three, "GET", fmt.Sprintf("/media/%d", ids[0]), nil, 200)
+}
+
+func TestReportReasonEncryptionAndAccess(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	message := h.send(cid, "report-message-01", "content")
+	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "message", "target_id": message, "reason": "گزارش خصوصی"}, 201)
+	h.call(h.two, "GET", "/admin/reports", nil, 403)
+	var stored Report
+	if e := h.a.DB.First(&stored).Error; e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(stored.Reason, "گزارش") || h.a.unseal(stored.Reason) != "گزارش خصوصی" {
+		t.Fatal("report stored as plaintext")
+	}
+	var reports []Report
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/reports", nil, 200), &reports)
+	if len(reports) != 1 || reports[0].Reason != "گزارش خصوصی" {
+		t.Fatal("admin cannot read report")
+	}
+}

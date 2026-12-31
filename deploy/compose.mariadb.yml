@@ -1,0 +1,26 @@
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: baam
+      MARIADB_USER: baam
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD}
+    volumes: ["database:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+  api:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    image: baam:0.1.0
+    environment:
+      DB_DRIVER: mariadb
+      DB_DSN: baam:${DB_PASSWORD}@tcp(db:3306)/baam?charset=utf8mb4&parseTime=true&loc=UTC
+      MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["media:/data"]
+    depends_on: {db: {condition: service_healthy}}
+volumes:
+  database:
+  media:

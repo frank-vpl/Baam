@@ -1,0 +1,24 @@
+[Unit]
+Description=Baam messaging server
+After=network.target postgresql.service mariadb.service
+
+[Service]
+User=baam
+Group=baam
+EnvironmentFile=/etc/baam/baam.env
+ExecStart=/opt/baam/baam serve
+WorkingDirectory=/var/lib/baam
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+LimitNOFILE=200000
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/baam
+
+[Install]
+WantedBy=multi-user.target

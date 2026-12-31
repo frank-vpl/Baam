@@ -1,0 +1,11 @@
+.env
+*.env
+!*.env.example
+data/
+dist/
+android/local.properties
+android/.gradle/
+android/.kotlin/
+**/build/
+*.jks
+*.keystore

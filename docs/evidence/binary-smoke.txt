@@ -1,0 +1,1 @@
+PASS: static binary migrate, admin, login, group, Persian message, document upload, authorized Range download, cursor limit

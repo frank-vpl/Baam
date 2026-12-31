@@ -1,0 +1,499 @@
+package org.baam.messenger
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MessengerViewModel(app: Application) : AndroidViewModel(app) {
+  val api = Api(app)
+  var me by mutableStateOf<JSONObject?>(null)
+  var chats by mutableStateOf<List<JSONObject>>(emptyList())
+  private var selectedValue by mutableStateOf<JSONObject?>(null)
+  var selected: JSONObject?
+    get() = selectedValue
+    set(value) {
+      if (value?.optLong("id") != selectedValue?.optLong("id")) {
+        messages = emptyList()
+        attachments = emptyList()
+        pins = emptyList()
+        reply = null
+        editing = null
+        typing = ""
+        hasOlder = true
+      }
+      selectedValue = value
+    }
+
+  var messages by mutableStateOf<List<JSONObject>>(emptyList())
+  var attachments by mutableStateOf<List<JSONObject>>(emptyList())
+  var invitations by mutableStateOf<List<JSONObject>>(emptyList())
+  var storyList by mutableStateOf<List<JSONObject>>(emptyList())
+  var explore by mutableStateOf<List<JSONObject>>(emptyList())
+  var contacts by mutableStateOf<List<JSONObject>>(emptyList())
+  var searchResults by mutableStateOf<List<JSONObject>>(emptyList())
+  var pins by mutableStateOf<List<JSONObject>>(emptyList())
+  var error by mutableStateOf("")
+  var busy by mutableStateOf(false)
+  var connected by mutableStateOf(false)
+  var hasOlder by mutableStateOf(true)
+  var loadingOlder by mutableStateOf(false)
+  var reply by mutableStateOf<JSONObject?>(null)
+  var editing by mutableStateOf<JSONObject?>(null)
+  var typing by mutableStateOf("")
+  private var socket: WebSocket? = null
+  private var retry: Job? = null
+  private var reconnectDelay = 1000L
+  private val pendingSends = mutableMapOf<Long, Pair<String, String>>()
+  val userId: Long
+    get() = me?.optJSONObject("user")?.optLong("id") ?: 0
+
+  val isAdmin: Boolean
+    get() {
+      val p =
+        runCatching { JSONObject(me?.optJSONObject("role")?.text("permissions") ?: "{}") }
+          .getOrDefault(JSONObject())
+      return p.optBoolean("*") ||
+        p.keys().asSequence().any { it.startsWith("admin.") && p.optBoolean(it) }
+    }
+
+  fun launch(block: suspend () -> Unit) {
+    viewModelScope.launch {
+      busy = true
+      try {
+        block()
+      } catch (e: Exception) {
+        error = e.message ?: "خطا"
+      } finally {
+        busy = false
+        if (api.store.token.isEmpty()) me = null
+      }
+    }
+  }
+
+  init {
+    if (api.store.token.isNotEmpty()) launch { signedIn() }
+  }
+
+  fun login(email: String, password: String, name: String, username: String, register: Boolean) =
+    launch {
+      val body = obj("email" to email, "password" to password)
+      if (register) {
+        body.put("name", name)
+        body.put("username", username)
+      }
+      val result = api.json("POST", if (register) "/auth/register" else "/auth/login", body)
+      api.store.token = result.getString("token")
+      signedIn()
+    }
+
+  private suspend fun signedIn() {
+    me = api.json("GET", "/me")
+    refreshLists()
+    connect()
+    scheduleInbox(api.context)
+    registerPush(api)
+  }
+
+  suspend fun refreshLists() {
+    chats = api.list("/conversations")
+    invitations = api.list("/invitations")
+  }
+
+  fun reload() = launch {
+    refreshLists()
+    if (selected != null) refreshMessages()
+  }
+
+  fun loadMoreChats() = launch {
+    val before = chats.lastOrNull()?.getLong("id") ?: return@launch
+    chats = (chats + api.list("/conversations?before=$before")).distinctBy { it.getLong("id") }
+  }
+
+  fun logout() = launch {
+    runCatching { api.call("DELETE", "/devices/${api.store.device}") }
+    runCatching { api.call("POST", "/auth/logout") }
+    socket?.close(1000, "logout")
+    retry?.cancel()
+    api.store.token = ""
+    me = null
+    selected = null
+    messages = emptyList()
+    chats = emptyList()
+    attachments = emptyList()
+    connected = false
+  }
+
+  fun openChat(chat: JSONObject) = launch {
+    selected = chat
+    reply = null
+    editing = null
+    attachments = emptyList()
+    refreshMessages()
+    pins = api.list("/conversations/${chat.getLong("id")}/pins")
+  }
+
+  suspend fun refreshMessages() {
+    val cid = selected?.optLong("id") ?: return
+    val loaded = api.list("/conversations/$cid/messages")
+    if (selected?.optLong("id") != cid) return
+    messages = loaded
+    hasOlder = loaded.size == 30
+    if (loaded.isNotEmpty())
+      api.call(
+        "POST",
+        "/conversations/$cid/read",
+        obj("message_id" to loaded.first().getLong("id")),
+      )
+  }
+
+  fun older() {
+    if (loadingOlder || !hasOlder || messages.isEmpty()) return
+    loadingOlder = true
+    viewModelScope.launch {
+      try {
+        val cid = selected?.getLong("id") ?: return@launch
+        val before = messages.last().getLong("id")
+        val more = api.list("/conversations/$cid/messages?before=$before")
+        if (selected?.optLong("id") == cid) {
+          messages = (messages + more).distinctBy { it.getLong("id") }
+          hasOlder = more.size == 30
+        }
+      } catch (e: Exception) {
+        error = e.message ?: "خطا"
+      } finally {
+        loadingOlder = false
+      }
+    }
+  }
+
+  fun addAttachments(uris: List<Uri>, forcedKind: String? = null) = launch {
+    val targetConversation = selected?.getLong("id") ?: return@launch
+    if (attachments.size + uris.size > 4) error("حداکثر چهار تصویر")
+    for (uri in uris) {
+      val mime = api.context.contentResolver.getType(uri).orEmpty()
+      val kind =
+        forcedKind
+          ?: when {
+            mime.startsWith("image/") -> "image"
+            mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "music"
+            else -> "document"
+          }
+      if (
+        attachments.isNotEmpty() && (kind != "image" || attachments.first().text("kind") != "image")
+      )
+        error("هر پیام یک فایل یا حداکثر چهار تصویر دارد")
+      val uploaded = api.upload(uri, kind)
+      check(selected?.optLong("id") == targetConversation) {
+        "گفتگو تغییر کرد؛ پیوست به گفتگوی دیگری اضافه نشد"
+      }
+      attachments = attachments + uploaded
+    }
+  }
+
+  fun send(text: String, onDone: () -> Unit) = launch {
+    val cid = selected?.getLong("id") ?: return@launch
+    val edit = editing
+    if (edit != null) {
+      api.call(
+        "PATCH",
+        "/messages/${edit.getLong("id")}",
+        obj(
+          "body" to if (edit.text("kind") == "text") text else edit.text("body"),
+          "caption" to if (edit.text("kind") == "text") "" else text,
+        ),
+      )
+      if (selected?.optLong("id") == cid) editing = null
+    } else {
+      val media = attachments.toList()
+      val payload =
+        obj(
+          "kind" to if (media.isEmpty()) "text" else media.first().text("kind"),
+          "body" to if (media.isEmpty()) text else "",
+          "caption" to if (media.isEmpty()) "" else text,
+          "media_ids" to JSONArray(media.map { it.getLong("id") }),
+        )
+      reply?.let { payload.put("reply_id", it.getLong("id")) }
+      val signature = payload.toString()
+      val previous = pendingSends[cid]
+      val requestID =
+        if (previous?.first == signature) previous.second else UUID.randomUUID().toString()
+      pendingSends[cid] = signature to requestID
+      payload.put("client_id", requestID)
+      api.call("POST", "/conversations/$cid/messages", payload)
+      if (pendingSends[cid]?.second == requestID) pendingSends.remove(cid)
+      if (selected?.optLong("id") == cid) {
+        reply = null
+        attachments = emptyList()
+      }
+    }
+    onDone()
+    if (selected?.optLong("id") == cid) refreshMessages()
+  }
+
+  fun sendLocation(lat: Double, lon: Double) = launch {
+    val cid = selected!!.getLong("id")
+    api.call(
+      "POST",
+      "/conversations/$cid/messages",
+      obj(
+        "client_id" to UUID.randomUUID().toString(),
+        "kind" to "location",
+        "body" to obj("latitude" to lat, "longitude" to lon).toString(),
+      ),
+    )
+    refreshMessages()
+  }
+
+  fun messageAction(m: JSONObject, action: String) = launch {
+    val mid = m.getLong("id")
+    when (action) {
+      "self",
+      "all" -> api.call("DELETE", "/messages/$mid?scope=$action")
+      "pin" -> api.call("PUT", "/messages/$mid/pin", obj("pinned" to true))
+      "unpin" -> api.call("PUT", "/messages/$mid/pin", obj("pinned" to false))
+      "react" -> api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
+      "report" ->
+        api.call(
+          "POST",
+          "/reports",
+          obj("target_type" to "message", "target_id" to mid, "reason" to "گزارش محتوای نامناسب"),
+        )
+    }
+    refreshMessages()
+    pins = api.list("/conversations/${selected!!.getLong("id")}/pins")
+  }
+
+  fun forward(m: JSONObject, target: JSONObject) = launch {
+    api.call(
+      "POST",
+      "/conversations/${target.getLong("id")}/messages",
+      obj("client_id" to UUID.randomUUID().toString(), "forward_id" to m.getLong("id")),
+    )
+    if (selected?.optLong("id") == target.getLong("id")) refreshMessages()
+  }
+
+  fun create(kind: String, title: String, slug: String, visibility: String, identity: String) =
+    launch {
+      val chat =
+        api.json(
+          "POST",
+          "/conversations",
+          obj(
+            "kind" to kind,
+            "title" to title,
+            "slug" to slug,
+            "visibility" to visibility,
+            "identity" to identity,
+          ),
+        )
+      refreshLists()
+      selected = chat
+      refreshMessages()
+    }
+
+  fun join(slug: String) = launch {
+    val chat = api.json("POST", "/conversations/join", obj("slug" to slug))
+    refreshLists()
+    selected = chat
+    refreshMessages()
+  }
+
+  fun search(q: String) = launch { searchResults = api.list("/search?q=" + Uri.encode(q)) }
+
+  fun loadExplore(more: Boolean = false) = launch {
+    val path =
+      "/explore" +
+        (if (more && explore.isNotEmpty()) "?before=${explore.last().getLong("id")}" else "")
+    val next = api.list(path)
+    explore = if (more) (explore + next).distinctBy { it.getLong("id") } else next
+  }
+
+  fun loadStories(more: Boolean = false) = launch {
+    val path =
+      "/stories" +
+        (if (more && storyList.isNotEmpty()) "?before=${storyList.last().getLong("id")}" else "")
+    val next = api.list(path)
+    storyList = if (more) (storyList + next).distinctBy { it.getLong("id") } else next
+  }
+
+  fun loadContacts(more: Boolean = false) = launch {
+    val next =
+      api.list(
+        "/contacts" +
+          (if (more && contacts.isNotEmpty()) "?after=${contacts.last().getLong("id")}" else "")
+      )
+    contacts = if (more) (contacts + next).distinctBy { it.getLong("id") } else next
+  }
+
+  fun addContact(identity: String) = launch {
+    api.call("POST", "/contacts", obj("identity" to identity))
+    contacts = api.list("/contacts")
+  }
+
+  fun answer(inv: JSONObject, accept: Boolean) = launch {
+    api.call("POST", "/invitations/${inv.getLong("id")}", obj("accept" to accept))
+    refreshLists()
+  }
+
+  fun vote(m: JSONObject, choice: Int) = launch {
+    api.call("POST", "/messages/${m.getLong("id")}/vote", obj("choice" to choice))
+    refreshMessages()
+  }
+
+  fun poll(question: String, options: List<String>) = launch {
+    api.call(
+      "POST",
+      "/conversations/${selected!!.getLong("id")}/messages",
+      obj(
+        "client_id" to UUID.randomUUID().toString(),
+        "kind" to "poll",
+        "body" to question,
+        "options" to JSONArray(options),
+      ),
+    )
+    refreshMessages()
+  }
+
+  fun setProfileAvatar(uri: Uri) = launch {
+    val media = api.upload(uri, "avatar", "avatar")
+    api.call("PUT", "/me/avatar", obj("media_id" to media.getLong("id")))
+    me = api.json("GET", "/me")
+  }
+
+  fun mention(identity: String) = launch {
+    val user =
+      runCatching { api.json("GET", "/users/lookup?identity=" + Uri.encode(identity)) }.getOrNull()
+    if (user != null) {
+      val chat = api.json("POST", "/conversations", obj("kind" to "direct", "identity" to identity))
+      selected = chat
+      refreshLists()
+      refreshMessages()
+    } else {
+      val chat = api.json("POST", "/conversations/join", obj("slug" to identity))
+      selected = chat
+      refreshLists()
+      refreshMessages()
+    }
+  }
+
+  fun typing() {
+    selected?.let {
+      socket?.send(obj("type" to "typing", "conversation_id" to it.getLong("id")).toString())
+    }
+  }
+
+  private suspend fun applyIncoming(event: JSONObject) {
+    val cid = event.optLong("conversation_id")
+    val messageID = event.optLong("message_id")
+    if (selected?.optLong("id") != cid || messageID <= 0) return
+    val created = event.text("type") == "message.created"
+    if (!created && messages.none { it.optLong("id") == messageID }) return
+    val updated =
+      api.list("/conversations/$cid/messages?before=${messageID+1}&limit=1").firstOrNull {
+        it.optLong("id") == messageID
+      }
+    if (selected?.optLong("id") != cid) return
+    messages =
+      (messages.filterNot { it.optLong("id") == messageID } + listOfNotNull(updated))
+        .sortedByDescending { it.optLong("id") }
+    if (created && updated != null)
+      api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID))
+  }
+
+  private fun connect() {
+    retry?.cancel()
+    socket?.cancel()
+    if (api.store.token.isEmpty()) return
+    socket =
+      api.client.newWebSocket(
+        api.request("/socket").build(),
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            viewModelScope.launch {
+              connected = true
+              reconnectDelay = 1000
+            }
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            viewModelScope.launch {
+              try {
+                val e = JSONObject(text)
+                when (e.text("type")) {
+                  "ready" -> {
+                    refreshLists()
+                    if (selected != null) refreshMessages()
+                  }
+                  "message.created",
+                  "message.updated",
+                  "message.deleted" -> {
+                    applyIncoming(e)
+                    launch { syncInbox(api) }
+                  }
+                  "invitation.created" -> invitations = api.list("/invitations")
+                  "typing" -> {
+                    if (
+                      e.optLong("user_id") != userId &&
+                        e.optLong("conversation_id") == selected?.optLong("id")
+                    ) {
+                      typing = "در حال نوشتن…"
+                      delay(2500)
+                      typing = ""
+                    }
+                  }
+                }
+              } catch (e: Exception) {
+                error = e.message ?: "خطای همگام‌سازی"
+              }
+            }
+          }
+
+          override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (response?.code == 401)
+              viewModelScope.launch {
+                api.store.token = ""
+                me = null
+                connected = false
+                retry?.cancel()
+              }
+            else reconnect()
+          }
+
+          override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            reconnect()
+          }
+        },
+      )
+  }
+
+  private fun reconnect() {
+    viewModelScope.launch {
+      connected = false
+      if (api.store.token.isNotEmpty()) {
+        retry?.cancel()
+        retry =
+          viewModelScope.launch {
+            delay(reconnectDelay)
+            reconnectDelay = (reconnectDelay * 2).coerceAtMost(30000)
+            connect()
+          }
+      }
+    }
+  }
+
+  override fun onCleared() {
+    retry?.cancel()
+    socket?.cancel()
+    super.onCleared()
+  }
+}

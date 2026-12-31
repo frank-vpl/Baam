@@ -1,0 +1,109 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preFossDebugBuild UP-TO-DATE
+> Task :app:mergeFossDebugNativeDebugMetadata NO-SOURCE
+> Task :app:generateFossDebugBuildConfig UP-TO-DATE
+> Task :app:generateFossDebugResources
+> Task :app:packageFossDebugResources
+> Task :app:processFossDebugNavigationResources
+> Task :app:javaPreCompileFossDebug UP-TO-DATE
+> Task :app:generateFossDebugAssets UP-TO-DATE
+> Task :app:mergeFossDebugAssets UP-TO-DATE
+> Task :app:compressFossDebugAssets UP-TO-DATE
+> Task :app:generateFossDebugGlobalSynthetics UP-TO-DATE
+> Task :app:parseFossDebugLocalResources
+> Task :app:checkFossDebugDuplicateClasses UP-TO-DATE
+> Task :app:desugarFossDebugFileDependencies UP-TO-DATE
+> Task :app:generateFossDebugRFile
+> Task :app:mergeExtDexFossDebug UP-TO-DATE
+> Task :app:mergeLibDexFossDebug UP-TO-DATE
+> Task :app:checkFossDebugAarMetadata UP-TO-DATE
+> Task :app:mapFossDebugSourceSetPaths
+> Task :app:compileFossDebugNavigationResources UP-TO-DATE
+> Task :app:createFossDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksFossDebug UP-TO-DATE
+> Task :app:mergeFossDebugResources
+> Task :app:processFossDebugMainManifest
+> Task :app:processFossDebugManifest
+> Task :app:mergeFossDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeFossDebugNativeLibs UP-TO-DATE
+> Task :app:processFossDebugManifestForPackage
+> Task :app:stripFossDebugDebugSymbols UP-TO-DATE
+> Task :app:processFossDebugResources
+> Task :app:validateSigningFossDebug
+> Task :app:writeFossDebugAppMetadata UP-TO-DATE
+> Task :app:writeFossDebugSigningConfigVersions UP-TO-DATE
+> Task :app:preGmsDebugBuild UP-TO-DATE
+> Task :app:mergeGmsDebugNativeDebugMetadata NO-SOURCE
+> Task :app:generateGmsDebugBuildConfig UP-TO-DATE
+> Task :app:generateGmsDebugResources
+> Task :app:packageGmsDebugResources
+> Task :app:processGmsDebugNavigationResources
+> Task :app:javaPreCompileGmsDebug UP-TO-DATE
+> Task :app:generateGmsDebugAssets UP-TO-DATE
+> Task :app:parseGmsDebugLocalResources
+> Task :app:mergeGmsDebugAssets UP-TO-DATE
+> Task :app:generateGmsDebugRFile
+> Task :app:compressGmsDebugAssets UP-TO-DATE
+> Task :app:generateGmsDebugGlobalSynthetics UP-TO-DATE
+> Task :app:checkGmsDebugDuplicateClasses UP-TO-DATE
+> Task :app:desugarGmsDebugFileDependencies UP-TO-DATE
+> Task :app:mergeExtDexGmsDebug UP-TO-DATE
+> Task :app:mergeLibDexGmsDebug UP-TO-DATE
+> Task :app:checkGmsDebugAarMetadata UP-TO-DATE
+> Task :app:mapGmsDebugSourceSetPaths
+> Task :app:compileGmsDebugNavigationResources UP-TO-DATE
+> Task :app:createGmsDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:mergeGmsDebugResources
+> Task :app:extractDeepLinksGmsDebug UP-TO-DATE
+> Task :app:processGmsDebugMainManifest
+> Task :app:processGmsDebugManifest
+> Task :app:mergeGmsDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeGmsDebugNativeLibs UP-TO-DATE
+> Task :app:stripGmsDebugDebugSymbols UP-TO-DATE
+> Task :app:validateSigningGmsDebug UP-TO-DATE
+> Task :app:writeGmsDebugAppMetadata UP-TO-DATE
+> Task :app:writeGmsDebugSigningConfigVersions UP-TO-DATE
+> Task :app:preFossDebugAndroidTestBuild SKIPPED
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:preFossDebugUnitTestBuild UP-TO-DATE
+> Task :app:preGmsDebugAndroidTestBuild SKIPPED
+> Task :app:preGmsDebugUnitTestBuild UP-TO-DATE
+> Task :app:processGmsDebugManifestForPackage
+> Task :app:processGmsDebugResources
+> Task :app:compileFossDebugKotlin
+> Task :app:compileFossDebugJavaWithJavac UP-TO-DATE
+> Task :app:processFossDebugJavaRes UP-TO-DATE
+> Task :app:mergeFossDebugJavaResource UP-TO-DATE
+> Task :app:compileGmsDebugKotlin
+> Task :app:dexBuilderFossDebug
+> Task :app:compileGmsDebugJavaWithJavac UP-TO-DATE
+> Task :app:processGmsDebugJavaRes UP-TO-DATE
+> Task :app:mergeGmsDebugJavaResource UP-TO-DATE
+> Task :app:dexBuilderGmsDebug
+> Task :app:bundleFossDebugClassesToCompileJar
+> Task :app:mergeProjectDexFossDebug
+> Task :app:mergeProjectDexGmsDebug
+> Task :app:generateFossDebugLintReportModel
+> Task :app:generateFossDebugAndroidTestLintModel
+> Task :app:generateFossDebugUnitTestLintModel
+> Task :app:bundleGmsDebugClassesToCompileJar
+> Task :app:generateGmsDebugLintReportModel
+> Task :app:generateGmsDebugAndroidTestLintModel
+> Task :app:generateGmsDebugUnitTestLintModel
+> Task :app:packageFossDebug
+> Task :app:createFossDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:packageGmsDebug
+> Task :app:assembleFossDebug
+> Task :app:createGmsDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleGmsDebug
+> Task :app:lintAnalyzeFossDebugAndroidTest
+> Task :app:lintAnalyzeFossDebugUnitTest
+> Task :app:lintAnalyzeGmsDebugAndroidTest
+> Task :app:lintAnalyzeGmsDebugUnitTest
+> Task :app:lintAnalyzeFossDebug
+> Task :app:lintAnalyzeGmsDebug
+> Task :app:lintReportGmsDebug
+> Task :app:lintReportFossDebug
+> Task :app:lintFossDebug
+> Task :app:lintGmsDebug
+BUILD SUCCESSFUL in 1m 30s

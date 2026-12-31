@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: baam
+      POSTGRES_USER: baam
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baam"]
+      interval: 5s
+      retries: 20
+  api:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    image: baam:0.1.0
+    environment:
+      DB_DRIVER: postgres
+      DB_DSN: host=db user=baam password=${DB_PASSWORD} dbname=baam sslmode=disable TimeZone=UTC
+      MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["media:/data"]
+    depends_on: {db: {condition: service_healthy}}
+volumes:
+  database:
+  media:

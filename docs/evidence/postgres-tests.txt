@@ -1,0 +1,2 @@
+ok  	baam/cmd/baam	0.005s
+ok  	baam/internal/app	6.787s

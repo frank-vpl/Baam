@@ -1,0 +1,92 @@
+package org.baam.messenger
+
+import android.Manifest
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.*
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class BaamApplication : Application() {
+  override fun onCreate() {
+    super.onCreate()
+    if (Build.VERSION.SDK_INT >= 26) {
+      getSystemService(NotificationManager::class.java)
+        .createNotificationChannel(
+          NotificationChannel("messages", "پیام‌ها", NotificationManager.IMPORTANCE_HIGH)
+        )
+    }
+  }
+}
+
+fun postNotification(context: Context, id: Long) {
+  if (
+    Build.VERSION.SDK_INT >= 33 &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+  )
+    return
+  val intent =
+    PendingIntent.getActivity(
+      context,
+      0,
+      Intent(context, MainActivity::class.java),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+  val n =
+    NotificationCompat.Builder(context, "messages")
+      .setSmallIcon(android.R.drawable.sym_action_chat)
+      .setContentTitle("بام")
+      .setContentText("پیام جدید دارید")
+      .setContentIntent(intent)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .build()
+  NotificationManagerCompat.from(context).notify("baam-$id", 0, n)
+}
+
+private val inboxLock = Mutex()
+
+suspend fun syncInbox(api: Api) =
+  inboxLock.withLock {
+    if (api.store.token.isEmpty()) return@withLock
+    repeat(10) {
+      val xs = api.list("/notifications?after=${api.store.lastNotification}&limit=100")
+      for (n in xs) {
+        val id = n.getLong("id")
+        postNotification(api.context, id)
+        api.store.lastNotification = id
+      }
+      if (xs.size < 100) return@withLock
+    }
+  }
+
+class InboxWorker(context: Context, p: WorkerParameters) : CoroutineWorker(context, p) {
+  override suspend fun doWork(): Result =
+    try {
+      syncInbox(Api(applicationContext))
+      Result.success()
+    } catch (e: Exception) {
+      Result.retry()
+    }
+}
+
+fun scheduleInbox(context: Context) {
+  WorkManager.getInstance(context)
+    .enqueueUniquePeriodicWork(
+      "baam-inbox",
+      ExistingPeriodicWorkPolicy.KEEP,
+      PeriodicWorkRequestBuilder<InboxWorker>(15, TimeUnit.MINUTES)
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .build(),
+    )
+}

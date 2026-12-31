@@ -1,0 +1,557 @@
+package org.baam.messenger
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
+  var tab by remember { mutableIntStateOf(0) }
+  val permissions =
+    runCatching { JSONObject(vm.me!!.getJSONObject("role").text("permissions")) }
+      .getOrDefault(JSONObject())
+  val sections =
+    listOf(
+        "users" to "کاربران",
+        "roles" to "نقش‌ها",
+        "settings" to "محدودیت‌ها",
+        "retention" to "پاک‌سازی",
+        "reports" to "گزارش‌ها",
+        "explore" to "اکسپلور",
+      )
+      .filter { permissions.optBoolean("*") || permissions.optBoolean("admin.${it.first}") }
+  Column(Modifier.fillMaxSize()) {
+    Header("پنل مدیریت", onBack)
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+      sections.forEachIndexed { i, p ->
+        FilterChip(tab == i, { tab = i }, label = { Text(p.second) })
+      }
+    }
+    Box(Modifier.weight(1f)) {
+      when (sections.getOrNull(tab)?.first) {
+        "users" -> AdminUsers(vm)
+        "roles" -> AdminRoles(vm)
+        "settings" -> AdminSettings(vm)
+        "retention" -> AdminRetention(vm)
+        "reports" -> AdminReports(vm)
+        "explore" -> AdminExplore(vm)
+      }
+    }
+  }
+}
+
+@Composable
+fun AdminUsers(vm: MessengerViewModel) {
+  var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var q by remember { mutableStateOf("") }
+  var selected by remember { mutableStateOf<JSONObject?>(null) }
+  fun load(more: Boolean = false) {
+    vm.launch {
+      val before = if (more && users.isNotEmpty()) "&before=${users.last().getLong("id")}" else ""
+      val next = vm.api.list("/admin/users?q=${android.net.Uri.encode(q)}$before")
+      users = if (more) (users + next).distinctBy { it.getLong("id") } else next
+    }
+  }
+  LaunchedEffect(Unit) { load() }
+  Column(Modifier.padding(16.dp)) {
+    Field(q, { q = it }, "نام، آیدی یا ایمیل")
+    TextButton(onClick = { load() }) { Text("جستجو") }
+    LazyColumn {
+      items(users, key = { it.getLong("id") }) { u ->
+        ListItem(
+          headlineContent = {
+            Row {
+              Text(u.text("name"))
+              Badge(u.text("badge"))
+            }
+          },
+          supportingContent = {
+            Text(
+              "${u.text("email")} · نقش ${u.optLong("role_id")}" +
+                if (u.optBoolean("banned")) " · مسدود" else ""
+            )
+          },
+          trailingContent = { TextButton(onClick = { selected = u }) { Text("ویرایش") } },
+        )
+      }
+      item { TextButton(onClick = { load(true) }) { Text("کاربران بیشتر") } }
+    }
+  }
+  selected?.let {
+    UserDialog(
+      vm,
+      it,
+      onDismiss = { selected = null },
+      onSaved = {
+        selected = null
+        load()
+      },
+    )
+  }
+}
+
+@Composable
+fun BadgePicker(value: String, onValue: (String) -> Unit) {
+  Row(Modifier.horizontalScroll(rememberScrollState())) {
+    listOf("" to "بدون تیک", "blue" to "آبی", "yellow" to "زرد", "pink" to "صورتی", "red" to "قرمز")
+      .forEach { (key, title) ->
+        FilterChip(value == key, { onValue(key) }, label = { Text(title) })
+      }
+  }
+}
+
+@Composable
+fun UserDialog(
+  vm: MessengerViewModel,
+  user: JSONObject,
+  onDismiss: () -> Unit,
+  onSaved: () -> Unit,
+) {
+  var name by remember { mutableStateOf(user.text("name")) }
+  var email by remember { mutableStateOf(user.text("email")) }
+  var username by remember { mutableStateOf(user.text("username")) }
+  var password by remember { mutableStateOf("") }
+  var role by remember { mutableStateOf(user.optLong("role_id").toString()) }
+  var badge by remember { mutableStateOf(user.text("badge")) }
+  var banned by remember { mutableStateOf(user.optBoolean("banned")) }
+  var delete by remember { mutableStateOf(false) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("کاربر #${user.optLong("id")}") },
+    text = {
+      Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Field(name, { name = it }, "نام")
+        Field(username, { username = it }, "آیدی")
+        Field(email, { email = it }, "ایمیل")
+        Field(role, { role = it }, "شماره نقش")
+        OutlinedTextField(
+          password,
+          { password = it },
+          label = { Text("رمز جدید؛ خالی = بدون تغییر") },
+          visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        BadgePicker(badge) { badge = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Switch(banned, { banned = it })
+          Text("بن حساب")
+        }
+        TextButton(onClick = { delete = true }) { Text("حذف حساب") }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = {
+          vm.launch {
+            val r = role.toLongOrNull() ?: error("شماره نقش معتبر نیست")
+            val body =
+              obj(
+                "name" to name,
+                "username" to username,
+                "email" to email,
+                "role_id" to r,
+                "badge" to badge,
+                "banned" to banned,
+              )
+            if (password.isNotBlank()) body.put("password", password)
+            vm.api.call("PATCH", "/admin/users/${user.getLong("id")}", body)
+            onSaved()
+          }
+        }
+      ) {
+        Text("ذخیره")
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
+  if (delete)
+    AlertDialog(
+      onDismissRequest = { delete = false },
+      title = { Text("حذف حساب ${user.text("username")}؟") },
+      text = {
+        Text("حساب و نشست‌ها حذف می‌شوند. مالکیت گروه‌ها و کانال‌ها باید قبلاً منتقل شود.")
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            vm.launch {
+              vm.api.call("DELETE", "/admin/users/${user.getLong("id")}")
+              onSaved()
+            }
+            delete = false
+          }
+        ) {
+          Text("حذف")
+        }
+      },
+      dismissButton = { TextButton(onClick = { delete = false }) { Text("انصراف") } },
+    )
+}
+
+@Composable
+fun AdminRoles(vm: MessengerViewModel) {
+  var roles by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var options by remember { mutableStateOf<List<String>>(emptyList()) }
+  var selected by remember { mutableStateOf<JSONObject?>(null) }
+  fun load(more: Boolean = false) {
+    vm.launch {
+      val r =
+        vm.api.json(
+          "GET",
+          "/admin/roles" +
+            (if (more && roles.isNotEmpty()) "?after=${roles.last().getLong("id")}" else ""),
+        )
+      val next = r.getJSONArray("roles").objects()
+      roles = if (more) roles + next else next
+      options =
+        r.getJSONArray("permissions").let { a -> (0 until a.length()).map { a.getString(it) } }
+    }
+  }
+  LaunchedEffect(Unit) { load() }
+  Column(Modifier.padding(16.dp)) {
+    Button(
+      onClick = { selected = obj("id" to 0, "name" to "", "permissions" to "{}", "limits" to "{}") }
+    ) {
+      Text("نقش تازه")
+    }
+    LazyColumn {
+      items(roles, key = { it.optLong("id") }) { r ->
+        ListItem(
+          headlineContent = { Text("${r.optLong("id")} · ${r.text("name")}") },
+          trailingContent = {
+            TextButton(onClick = { selected = r }, enabled = r.optLong("id") != 1L) {
+              Text("ویرایش")
+            }
+          },
+        )
+      }
+      item { TextButton(onClick = { load(true) }) { Text("بیشتر") } }
+    }
+  }
+  selected?.let {
+    RoleDialog(
+      vm,
+      it,
+      options,
+      onDismiss = { selected = null },
+      onSaved = {
+        selected = null
+        load()
+      },
+    )
+  }
+}
+
+private fun permissionLabel(k: String) =
+  mapOf(
+    "chat.send" to "ارسال پیام",
+    "chat.image" to "تصویر",
+    "chat.video" to "ویدیو",
+    "chat.voice" to "ویس",
+    "chat.music" to "موزیک",
+    "chat.document" to "سند",
+    "chat.location" to "موقعیت",
+    "chat.create_group" to "ساخت گروه",
+    "chat.create_channel" to "ساخت کانال",
+    "story.create" to "انتشار استوری",
+    "admin.users" to "مدیریت کاربران",
+    "admin.roles" to "مدیریت نقش‌ها",
+    "admin.settings" to "تنظیم محدودیت‌ها",
+    "admin.retention" to "پاک‌سازی محتوا",
+    "admin.reports" to "رسیدگی به گزارش‌ها",
+    "admin.explore" to "مدیریت اکسپلور و تیک‌ها",
+  )[k] ?: k
+
+@Composable
+fun RoleDialog(
+  vm: MessengerViewModel,
+  role: JSONObject,
+  options: List<String>,
+  onDismiss: () -> Unit,
+  onSaved: () -> Unit,
+) {
+  val original = remember { JSONObject(role.text("permissions")) }
+  var selected by remember { mutableStateOf(options.filter { original.optBoolean(it) }.toSet()) }
+  var name by remember { mutableStateOf(role.text("name")) }
+  var limits by remember { mutableStateOf(JSONObject(role.text("limits"))) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("نقش #${role.optLong("id")}") },
+    text = {
+      Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+        Field(name, { name = it }, "نام نقش")
+        options.forEach { k ->
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+              selected.contains(k),
+              { v -> selected = if (v) selected + k else selected - k },
+            )
+            Text(permissionLabel(k))
+          }
+        }
+        Text(
+          "محدودیت نقش؛ خالی = سقف عمومی. حجم‌ها برحسب بایت.",
+          style = MaterialTheme.typography.bodySmall,
+        )
+        listOf("text", "caption", "image", "video", "voice", "music", "document", "avatar")
+          .forEach { k ->
+            Field(
+              limits.text(k),
+              { s ->
+                limits =
+                  JSONObject(limits.toString()).apply { if (s.isBlank()) remove(k) else put(k, s) }
+              },
+              if (k == "text") "طول متن" else if (k == "caption") "طول کپشن" else k,
+            )
+          }
+        if (role.optLong("id") > 2)
+          TextButton(
+            onClick = {
+              vm.launch {
+                vm.api.call("DELETE", "/admin/roles/${role.getLong("id")}")
+                onSaved()
+              }
+            }
+          ) {
+            Text("حذف نقش بدون کاربر")
+          }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = {
+          vm.launch {
+            val p = JSONObject()
+            selected.forEach { p.put(it, true) }
+            val l = JSONObject()
+            limits.keys().forEach { k ->
+              l.put(k, limits.text(k).toLongOrNull() ?: error("محدودیت نامعتبر"))
+            }
+            val id = role.optLong("id")
+            vm.api.call(
+              if (id == 0L) "POST" else "PUT",
+              "/admin/roles" + if (id == 0L) "" else "/$id",
+              obj("name" to name, "permissions" to p, "limits" to l),
+            )
+            onSaved()
+          }
+        }
+      ) {
+        Text("ذخیره نقش")
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+  )
+}
+
+@Composable
+fun AdminSettings(vm: MessengerViewModel) {
+  var data by remember { mutableStateOf<JSONObject?>(null) }
+  LaunchedEffect(Unit) { vm.launch { data = vm.api.json("GET", "/admin/settings") } }
+  val d = data ?: return
+  Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text("سقف‌های عمومی", style = MaterialTheme.typography.titleLarge)
+    listOf(
+        "text" to "طول متن",
+        "caption" to "طول کپشن",
+        "retention_days" to "حذف خودکار بعد از چند روز؛ صفر = خاموش",
+      )
+      .forEach { (k, title) ->
+        Field(d.text(k), { s -> data = JSONObject(d.toString()).put(k, s) }, title)
+      }
+    Text("سقف فایل‌ها برحسب بایت؛ صفر = غیرفعال")
+    listOf(
+        "image" to "تصویر",
+        "video" to "ویدیو",
+        "voice" to "ویس",
+        "music" to "موزیک",
+        "document" to "سند",
+        "avatar" to "عکس پروفایل",
+      )
+      .forEach { (key, title) ->
+        Field(
+          d.getJSONObject("upload").text(key),
+          { s -> data = JSONObject(d.toString()).apply { getJSONObject("upload").put(key, s) } },
+          title,
+        )
+      }
+    ModePicker(d.text("retention_mode")) { s ->
+      data = JSONObject(d.toString()).put("retention_mode", s)
+    }
+    Button(
+      onClick = {
+        vm.launch {
+          val result = JSONObject(d.toString())
+          listOf("text", "caption", "retention_days").forEach { k ->
+            result.put(k, d.text(k).toLongOrNull() ?: error("عدد نامعتبر"))
+          }
+          result.getJSONObject("upload").keys().forEach { k ->
+            result
+              .getJSONObject("upload")
+              .put(k, d.getJSONObject("upload").text(k).toLongOrNull() ?: error("حجم نامعتبر"))
+          }
+          data = vm.api.json("PUT", "/admin/settings", result)
+        }
+      }
+    ) {
+      Text("ذخیره تنظیمات")
+    }
+  }
+}
+
+@Composable
+fun ModePicker(mode: String, onChange: (String) -> Unit) {
+  Row(Modifier.horizontalScroll(rememberScrollState())) {
+    listOf("messages" to "فقط پیام", "files" to "فقط فایل", "both" to "پیام و فایل").forEach {
+      (key, title) ->
+      FilterChip(mode == key, { onChange(key) }, label = { Text(title) })
+    }
+  }
+}
+
+@Composable
+fun AdminRetention(vm: MessengerViewModel) {
+  var days by remember { mutableStateOf("7") }
+  var mode by remember { mutableStateOf("both") }
+  var preview by remember { mutableStateOf<JSONObject?>(null) }
+  Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Text("پاک‌سازی قدیمی‌ها", style = MaterialTheme.typography.titleLarge)
+    Field(days, { days = it }, "قدیمی‌تر از چند روز؟ ۳، ۷، ۱۰، ۲۰…")
+    ModePicker(mode) { mode = it }
+    Text("عکس فعال کاربران، گروه‌ها و کانال‌ها از پاک‌سازی پیام‌ها مستثناست.")
+    Button(
+      onClick = {
+        vm.launch {
+          preview =
+            vm.api.json(
+              "POST",
+              "/admin/retention",
+              obj(
+                "days" to (days.toIntOrNull() ?: error("تعداد روز نامعتبر")),
+                "mode" to mode,
+                "dry_run" to true,
+              ),
+            )
+        }
+      }
+    ) {
+      Text("پیش‌نمایش حذف")
+    }
+  }
+  preview?.let { p ->
+    AlertDialog(
+      onDismissRequest = { preview = null },
+      title = { Text("تأیید پاک‌سازی") },
+      text = {
+        Text(
+          "${p.optLong("messages")} پیام و ${p.optLong("files")} فایل در پیش‌نمایش. این عملیات قابل بازگشت نیست."
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            vm.launch {
+              vm.api.call(
+                "POST",
+                "/admin/retention",
+                obj("days" to days.toInt(), "mode" to mode, "dry_run" to false),
+              )
+              preview = null
+            }
+          }
+        ) {
+          Text("اجرای حذف")
+        }
+      },
+      dismissButton = { TextButton(onClick = { preview = null }) { Text("انصراف") } },
+    )
+  }
+}
+
+@Composable
+fun AdminReports(vm: MessengerViewModel) {
+  var reports by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  fun load(more: Boolean = false) {
+    vm.launch {
+      val next =
+        vm.api.list(
+          "/admin/reports" +
+            if (more && reports.isNotEmpty()) "?before=${reports.last().getLong("id")}" else ""
+        )
+      reports = if (more) reports + next else next
+    }
+  }
+  LaunchedEffect(Unit) { load() }
+  LazyColumn(
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    items(reports, key = { it.getLong("id") }) { r ->
+      ElevatedCard {
+        Column(Modifier.padding(16.dp)) {
+          Text("${r.text("target_type")} #${r.optLong("target_id")}")
+          Text(r.text("reason"))
+          TextButton(
+            onClick = {
+              vm.launch {
+                vm.api.call(
+                  "PATCH",
+                  "/admin/reports/${r.getLong("id")}",
+                  obj("closed" to !r.optBoolean("closed")),
+                )
+                load()
+              }
+            }
+          ) {
+            Text(if (r.optBoolean("closed")) "بازکردن دوباره" else "رسیدگی شد")
+          }
+        }
+      }
+    }
+    item { TextButton(onClick = { load(true) }) { Text("بیشتر") } }
+  }
+}
+
+@Composable
+fun AdminExplore(vm: MessengerViewModel) {
+  var id by remember { mutableStateOf("") }
+  var badge by remember { mutableStateOf("") }
+  var show by remember { mutableStateOf(true) }
+  Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Field(id, { id = it }, "شناسه عددی گروه یا کانال")
+    BadgePicker(badge) { badge = it }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Switch(show, { show = it })
+      Text("نمایش در اکسپلور")
+    }
+    Button(
+      onClick = {
+        vm.launch {
+          val target = id.toLongOrNull() ?: error("شناسه نامعتبر")
+          vm.api.call(
+            "PATCH",
+            "/admin/conversations/$target",
+            obj("explore" to show, "badge" to badge),
+          )
+        }
+      }
+    ) {
+      Text("ذخیره")
+    }
+  }
+}

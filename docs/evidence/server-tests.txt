@@ -1,0 +1,2 @@
+ok  	baam/cmd/baam	1.035s	coverage: 23.8% of statements
+ok  	baam/internal/app	31.699s	coverage: 58.7% of statements
