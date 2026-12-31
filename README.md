@@ -1,6 +1,10 @@
 <div align="center">
 
+<img src="brand/baam-logo-pack-v1/png/app-icon/rounded/baam-app-icon-rounded-256.png" width="128" alt="Baam logo" />
+
 # بام — Baam Messenger
+
+<img src="brand/baam-logo-pack-v1/png/lockups/baam-lockup-fa-primary-512.png" width="320" alt="Baam" />
 
 **پیام‌رسان متن‌باز فارسی، خودمیزبان و سبک**
 **An open-source, self-hosted Persian messenger**

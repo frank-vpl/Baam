@@ -1,0 +1,24 @@
+{
+  "traceCanvas": {
+    "width": 984,
+    "height": 906
+  },
+  "vectorViewBox": [
+    0,
+    0,
+    1024,
+    1024
+  ],
+  "markPaths": 2,
+  "alphaRadialExtent": 521.5074304360389,
+  "adaptiveForeground": {
+    "layerDp": 108,
+    "radialExtentDp": 30.5,
+    "scale": 0.05848430572599621,
+    "translationDp": 24.05603546828994
+  },
+  "playStore": {
+    "width": 512,
+    "height": 512
+  }
+}

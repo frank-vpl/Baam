@@ -1,0 +1,17 @@
+{
+  "productionSvgFiles": 31,
+  "rasterPngFiles": 158,
+  "masterPNG": {
+    "width": 4096,
+    "height": 4096,
+    "transparent": true
+  },
+  "androidResourceCompile": "PASS (aapt2 compile + link, API 37)",
+  "adaptiveLayerDp": 108,
+  "adaptiveRadialExtentDp": 30.5,
+  "embeddedRasterImagesInProductionSVG": 0,
+  "productionSVGTextOutlining": "PASS",
+  "printPDFs": 4,
+  "printEPS": 1,
+  "checkedPNGFiles": 158
+}

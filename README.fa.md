@@ -1,3 +1,9 @@
+<div align="center">
+
+<img src="brand/baam-logo-pack-v1/png/app-icon/rounded/baam-app-icon-rounded-256.png" width="128" alt="لوگوی بام" />
+
+</div>
+
 # بام — پیام‌رسان متن‌باز
 
 سورس Go + Kotlin/Compose/Material 3، با دیتابیس قابل انتخاب PostgreSQL یا MariaDB و مجوز MIT. رابط فارسی راست‌به‌چپ با فونت Vazirmatn است. بک‌اند باینری Linux amd64 و arm64 دارد و بعد از آماده بودن دیتابیس می‌تواند بدون اینترنت، گیت و Go نصب و اجرا شود.

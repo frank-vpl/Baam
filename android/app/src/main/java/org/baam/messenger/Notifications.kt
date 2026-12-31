@@ -42,7 +42,7 @@ fun postNotification(context: Context, id: Long) {
     )
   val n =
     NotificationCompat.Builder(context, "messages")
-      .setSmallIcon(android.R.drawable.sym_action_chat)
+      .setSmallIcon(R.drawable.ic_baam_notification)
       .setContentTitle("بام")
       .setContentText("پیام جدید دارید")
       .setContentIntent(intent)

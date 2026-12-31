@@ -5,12 +5,12 @@
  <uses-permission android:name="android.permission.RECORD_AUDIO" />
  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
- <application android:name=".BaamApplication" android:label="بام" android:icon="@drawable/ic_baam" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
+ <application android:name=".BaamApplication" android:label="بام" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
   </provider>
- </application>
+ <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_baam_notification" /></application>
 </manifest>
