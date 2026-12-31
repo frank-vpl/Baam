@@ -5,7 +5,7 @@ on:
       version:
         description: Version (without v)
         required: true
-        default: '0.1.0'
+        default: '0.1.1'
       publish:
         description: Publish GitHub release
         type: boolean
@@ -104,9 +104,9 @@ jobs:
             echo "::warning::Firebase secrets are not set; building the FOSS flavor without FCM push."
           fi
           echo "FLAVOR=$FLAVOR" >> "$GITHUB_ENV"
-          SERVER="${SERVER_URL:-https://chat.example.com}"
+          SERVER="${SERVER_URL:-https://app.ccloudtvapp.com}"
           if [ -z "$SERVER_URL" ]; then
-            echo "::warning::SERVER_URL secret is not set; using https://chat.example.com (changeable in the app)."
+            echo "::warning::SERVER_URL secret is not set; using https://app.ccloudtvapp.com (changeable in the app)."
           fi
           cd android
           gradle "assemble${FLAVOR}Release" \
