@@ -2,11 +2,10 @@
 
 <img src="brand/baam-logo-pack-v1/png/app-icon/rounded/baam-app-icon-rounded-256.png" width="128" alt="Baam logo" />
 
-# بام — Baam Messenger
+# Baam Messenger
 
-<img src="brand/baam-logo-pack-v1/png/lockups/baam-lockup-fa-primary-512.png" width="320" alt="Baam" />
+<img src="brand/baam-logo-pack-v1/png/lockups/baam-lockup-en-primary-512.png" width="320" alt="Baam" />
 
-**پیام‌رسان متن‌باز فارسی، خودمیزبان و سبک**
 **An open-source, self-hosted Persian messenger**
 
 [![CI](https://github.com/frank-vpl/Baam/actions/workflows/ci.yml/badge.svg)](https://github.com/frank-vpl/Baam/actions/workflows/ci.yml)
@@ -16,36 +15,36 @@
 [![Android](https://img.shields.io/badge/Android-6%2B-3DDC84?logo=android&logoColor=white)](android)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](android)
 
-[فارسی](README.fa.md) · [نصب](docs/INSTALL.fa.md) · [امکانات](docs/FEATURES.fa.md) · [API](docs/API.md) · [معماری](docs/ARCHITECTURE.fa.md)
+[Persian README](README.fa.md) · [Install](docs/INSTALL.fa.md) · [Features](docs/FEATURES.fa.md) · [API](docs/API.md) · [Architecture](docs/ARCHITECTURE.fa.md)
 
 </div>
 
 ---
 
-## بام چیست؟
+## What is Baam?
 
-**بام** یک پیام‌رسان کامل و متن‌باز است: سرور Go سریع و سبک + اپ اندروید Kotlin/Jetpack Compose با رابط فارسی راست‌به‌چپ و فونت وزیرمتن. روی سرور خودتان نصب می‌شود؛ داده‌ها دست خودتان است، بدون وابستگی به سرویس خارجی. دیتابیس PostgreSQL یا MariaDB به انتخاب شما، و باینری لینوکس آفلاین (amd64/arm64) بدون نیاز به اینترنت، گیت یا Go نصب می‌شود.
+**Baam** is a complete open-source messenger: a fast, lightweight Go server plus an Android app built with Kotlin/Jetpack Compose, featuring a Persian right-to-left interface and the Vazirmatn font. It runs on your own server, so your data stays yours with no dependency on external services. Choose PostgreSQL or MariaDB, and install the offline Linux binary (amd64/arm64) without internet, Git, or Go.
 
-## ✨ امکانات
+## ✨ Features
 
-- 💬 **چت خصوصی، گروه و کانال** — عمومی یا خصوصی، جستجوی عمومی، عضویت با آیدی و دعوت با تأیید
-- 🖼️ **رسانه کامل** — تا ۴ تصویر در یک پیام، ویدیو، ویس، موزیک، سند و موقعیت، با کپشن
-- ↩️ پاسخ، فوروارد، ویرایش، حذف برای من/همه، سنجاق، واکنش، تیک خواندن و «در حال نوشتن»
-- 📊 نظرسنجی کانال، استوری ۲۴ساعته، اکسپلور با تأیید ادمین، گزارش و رسیدگی
-- 👥 مخاطب با ایمیل/آیدی، مسدودسازی، پروفایل و آواتار
-- 🛡️ **پنل مدیریت** — مدیریت کاربران، بن، نقش‌های سیستم با مجوز جزئی، تیک‌های رنگی کاربر/گروه/کانال
-- 🔔 اعلان FCM اختیاری + WebSocket زنده و صندوق ورودی ماندگار
-- 🔐 TLS، رمز عبور Argon2id، نشست قابل لغو، رمزگذاری AES-GCM در ذخیره‌سازی و دانلود با کنترل دسترسی و HTTP Range
-- 🗄️ PostgreSQL یا MariaDB — انتخاب با شماست
-- 📦 نصب آفلاین لینوکس؛ Docker و systemd و Nginx آماده
+- 💬 **Private chats, groups, and channels** — public or private, public search, join by ID, and invite approval
+- 🖼️ **Full media support** — up to 4 images per message, video, voice, music, documents, and location, with captions
+- ↩️ Replies, forwarding, editing, delete for me/everyone, pinning, reactions, read ticks, and typing indicators
+- 📊 Channel polls, 24-hour stories, Explore with admin approval, reports and moderation
+- 👥 Contacts by email/ID, blocking, profiles, and avatars
+- 🛡️ **Admin panel** — user management, bans, system roles with granular permissions, colored verification ticks for users/groups/channels
+- 🔔 Optional FCM push + live WebSocket and a durable inbox
+- 🔐 TLS, Argon2id passwords, revocable sessions, AES-GCM encryption at rest, access-controlled downloads with HTTP Range
+- 🗄️ PostgreSQL or MariaDB — your choice
+- 📦 Offline Linux installation; Docker, systemd, and Nginx ready
 
-> نسخهٔ فعلی **0.1.0** است. رمزگذاری سرتاسری (E2EE) و تماس صوتی/تصویری هنوز پیاده‌سازی نشده‌اند؛ جزئیات دقیق دامنه و محدودیت‌ها در [معماری](docs/ARCHITECTURE.fa.md) و [اعتبارسنجی](docs/VALIDATION.md) آمده است.
+> The current version is **0.1.0**. End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
 
-## 🚀 شروع سریع
+## 🚀 Quick start
 
-راهنمای کامل نصب آنلاین/آفلاین، ساخت ادمین و SSL: **[docs/INSTALL.fa.md](docs/INSTALL.fa.md)**
+Full online/offline installation, admin creation, and SSL guide: **[docs/INSTALL.fa.md](docs/INSTALL.fa.md)**
 
-ساخت سرور از سورس:
+Build the server from source:
 
 ```bash
 cd server
@@ -55,49 +54,48 @@ cd ..
 bash scripts/build-release.sh 0.1.0
 ```
 
-ساخت اپ اندروید (JDK 17+، Android SDK 37):
+Build the Android app (JDK 17+, Android SDK 37):
 
 ```bash
 cd android
 ./gradlew assembleFossDebug -PSERVER_URL=https://chat.example.com
 ```
 
-آدرس سرور داخل خود اپ هم قابل تغییر است؛ نسخهٔ FOSS بدون سرویس‌های گوگل و نسخهٔ GMS با FCM ساخته می‌شود.
+The server address can also be changed inside the app; the FOSS flavor ships without Google services and the GMS flavor includes FCM.
 
-## 📚 مستندات
+## 📚 Documentation
 
-| سند | توضیح |
+| Document | Description |
 |---|---|
-| [نصب و راه‌اندازی](docs/INSTALL.fa.md) | نصب آنلاین/آفلاین، ادمین، SSL/Nginx |
-| [امکانات](docs/FEATURES.fa.md) | وضعیت دقیق هر قابلیت |
-| [API](docs/API.md) | قرارداد همهٔ endpointها و رویدادهای WebSocket |
-| [معماری](docs/ARCHITECTURE.fa.md) | معماری، امنیت و محدودیت‌ها |
-| [اعتبارسنجی](docs/VALIDATION.md) | نتایج ساخت و تست |
+| [Install and setup](docs/INSTALL.fa.md) | Online/offline install, admin, SSL/Nginx |
+| [Features](docs/FEATURES.fa.md) | Exact status of every feature |
+| [API](docs/API.md) | All endpoints and WebSocket events |
+| [Architecture](docs/ARCHITECTURE.fa.md) | Architecture, security, and limitations |
+| [Validation](docs/VALIDATION.md) | Build and test results |
 
-## 🤝 مشارکت
+## 🤝 Contributing
 
-Issue و Pull Request خوش‌آمد است. برای گزارش باگ، نسخهٔ سرور/اپ و مراحل بازتولید را بنویسید.
+Issues and pull requests are welcome. For bug reports, include the server/app version and reproduction steps.
 
-## 📄 مجوز
+## 📄 License
 
-[MIT](LICENSE) — ساخته‌شده توسط [Hossein Pira](https://github.com/frank-vpl)
+[MIT](LICENSE) — made by [Hossein Pira](https://github.com/frank-vpl)
 
+## 🔐 Building and releasing with GitHub Actions
 
-## 🔐 ساخت و انتشار با GitHub Actions
+The release workflow (`.github/workflows/release.yml`) takes `version`/`publish`/`prerelease` inputs and produces two outputs: a **signed universal Android APK** and the **offline Linux backend tarball** (`baam-<version>-offline-linux.tar.gz`), with checksums.
 
-workflow انتشار (`.github/workflows/release.yml`) با ورودی‌های `version`/`publish`/`prerelease` اجرا می‌شود و دو خروجی می‌سازد: **APK یونیورسال امضاشدهٔ اندروید** و **tar آفلاین لینوکس بک‌اند** (`baam-<version>-offline-linux.tar.gz`)، همراه چک‌سام.
+For a stable signature, first run the keystore workflow (`.github/workflows/keystore.yml`), download the one-day artifact, put the four values from `secrets.txt` into **Settings → Secrets and variables → Actions**, then delete the artifact. Without the keystore secrets, releases are signed with an ephemeral CI keystore and the signature changes on the next release.
 
-برای امضای پایدار، اول workflow ساخت کی‌استور (`.github/workflows/keystore.yml`) را اجرا کنید، آرتیفکت یک‌روزه را دانلود کنید و چهار مقدار `secrets.txt` را در **Settings → Secrets and variables → Actions** بگذارید؛ بعد آرتیفکت را حذف کنید. اگر سکرت کی‌استور نباشد، انتشار با کی‌استور موقت CI امضا می‌شود و امضا در انتشار بعدی عوض می‌شود.
-
-| Secret | کاربرد |
+| Secret | Purpose |
 |---|---|
-| `KEYSTORE_BASE64` | کی‌استور انتشار به‌صورت base64 |
-| `KEYSTORE_PASSWORD` | رمز کی‌استور |
-| `KEY_ALIAS` | نام کلید (پیش‌فرض `baam`) |
-| `KEY_PASSWORD` | رمز کلید |
-| `SERVER_URL` | آدرس پیش‌فرض سرور داخل اپ (مثلاً `https://chat.example.com`) |
-| `FIREBASE_APP_ID` | شناسهٔ اپ فایربیس برای پوش FCM |
-| `FIREBASE_API_KEY` | کلید API فایربیس |
-| `FIREBASE_PROJECT_ID` | شناسهٔ پروژهٔ فایربیس |
+| `KEYSTORE_BASE64` | Release keystore, base64-encoded |
+| `KEYSTORE_PASSWORD` | Keystore password |
+| `KEY_ALIAS` | Key alias (default `baam`) |
+| `KEY_PASSWORD` | Key password |
+| `SERVER_URL` | Default in-app server address (e.g. `https://chat.example.com`) |
+| `FIREBASE_APP_ID` | Firebase app ID for FCM push |
+| `FIREBASE_API_KEY` | Firebase API key |
+| `FIREBASE_PROJECT_ID` | Firebase project ID |
 
-اگر هر سه سکرت فایربیس ست باشند نسخهٔ GMS با FCM ساخته می‌شود، وگرنه نسخهٔ FOSS بدون سرویس‌های گوگل. آدرس سرور داخل خود اپ هم قابل تغییر است.
+If all three Firebase secrets are set, the GMS flavor with FCM is built; otherwise the FOSS flavor without Google services. The server address can also be changed inside the app.
