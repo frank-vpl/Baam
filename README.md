@@ -77,3 +77,4 @@ Issue و Pull Request خوش‌آمد است. برای گزارش باگ، نس�
 ## 📄 مجوز
 
 [MIT](LICENSE) — ساخته‌شده توسط [Hossein Pira](https://github.com/frank-vpl)
+
