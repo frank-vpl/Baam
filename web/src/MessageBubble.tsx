@@ -3,8 +3,9 @@ import { AlertCircle, BarChart3, CheckCheck, Clock3, Copy, Ellipsis, Eye, Forwar
 import type { Message, User } from './types';
 import { Avatar, Badge, IconButton, Landscape, MediaView, time, useText } from './ui';
 import { lineDirection } from './chatLogic';
+import { allowedReactions } from './reactions';
 import { SWIPE_REPLY_THRESHOLD, shouldSwipeReply, swipeAxis, swipeReplyOffset } from './swipeReply';
-export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onReaction,onReactionViewers,onSender,onVote,onExpand,onRetry,onDiscard}:{message:Message;mine:boolean;group:boolean;quoted?:Message;onJump?:(id:number)=>void;onAction:(action:string,m:Message)=>void;onReaction:(m:Message,emoji:string)=>void;onReactionViewers?:(m:Message)=>void;onSender?:(u:User)=>void;onVote:(m:Message,choice:number)=>void;onExpand:(url:string)=>void;onRetry:()=>void;onDiscard:()=>void}) {
+export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onReaction,onReactionViewers,onSender,allowed,onVote,onExpand,onRetry,onDiscard}:{message:Message;mine:boolean;group:boolean;quoted?:Message;onJump?:(id:number)=>void;onAction:(action:string,m:Message)=>void;onReaction:(m:Message,emoji:string)=>void;onReactionViewers?:(m:Message)=>void;allowed?:string;onSender?:(u:User)=>void;onVote:(m:Message,choice:number)=>void;onExpand:(url:string)=>void;onRetry:()=>void;onDiscard:()=>void}) {
   const t=useText(),[menu,setMenu]=useState(false);
   const pending=!!msg.status;
   // Swipe-to-reply: my right-side messages swipe LEFT, everyone else's
@@ -99,7 +100,7 @@ export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onR
     </div>
     {!pending&&!msg.deleted&&<div className="message-tools"><IconButton label={t('گزینه‌های پیام','Message options')} onClick={()=>setMenu(!menu)} aria-expanded={menu}><Ellipsis size={18}/></IconButton></div>}
     {pending&&<div className="pending-actions"><span>{msg.status==='failed'?t('ارسال نشد','Not sent'):t('در صف ارسال','Queued')}</span><button onClick={onRetry}>{t('تلاش مجدد','Retry')}</button><button onClick={onDiscard}>{t('حذف','Discard')}</button></div>}
-    {menu&&<><button className="menu-dismiss" aria-label="Close message menu" onClick={()=>setMenu(false)}/><div className="message-menu glass"><div className="quick-reactions">{['❤','👍','😂','🔥','👏'].map(e=><button key={e} onClick={()=>emoji(e)}>{e}</button>)}</div>{[
+    {menu&&<><button className="menu-dismiss" aria-label="Close message menu" onClick={()=>setMenu(false)}/><div className="message-menu glass"><div className="quick-reactions">{allowedReactions(allowed).map(e=><button key={e} type="button" className={reactions.some(r=>r.emoji===e&&r.mine)?'selected':''} aria-pressed={reactions.some(r=>r.emoji===e&&r.mine)} onClick={()=>emoji(e)}>{e}</button>)}</div>{[
       ['reply',<Reply size={17}/>,t('پاسخ','Reply')],...(group&&onReactionViewers&&reactions.length?[['reaction-viewers',<Eye size={17}/>,t('چه کسانی واکنش نشان دادند','Who reacted')]]:[]),['copy',<Copy size={17}/>,t('کپی متن','Copy text')],...(msg.kind==='poll'?[]:[['forward',<Forward size={17}/>,t('هدایت پیام','Forward')]]),['pin',<Pin size={17}/>,msg.pinned?t('برداشتن سنجاق','Unpin'):t('سنجاق پیام','Pin message')],...(mine&&['text','image','video','voice','music','document'].includes(msg.kind)?[['edit',<Pencil size={17}/>,t('ویرایش','Edit')]]:[]),['delete',<Trash2 size={17}/>,t('حذف پیام','Delete message')],
     ].map(([action,icon,label])=><button key={String(action)} className={action==='delete'?'danger':''} onClick={()=>{setMenu(false);if(action==='reaction-viewers')onReactionViewers?.(msg);else onAction(String(action),msg);}}>{icon}{label}</button>)}</div></>}
   </div>;
