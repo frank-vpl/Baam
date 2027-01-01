@@ -100,7 +100,7 @@ func validName(s string, n int) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= n
 }
 func normalizeIdentity(s string) string {
-	return strings.ToLower(strings.TrimSpace(strings.TrimPrefix(s, "@")))
+	return strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(s), "@")))
 }
 func validEmail(s string) bool {
 	v, e := mail.ParseAddress(s)
@@ -617,7 +617,7 @@ func (a *App) chatPermission(u User, c Conversation, m Member, p string) {
 func (a *App) lookup(identity string) User {
 	var u User
 	s := normalizeIdentity(identity)
-	if a.DB.Where("username = ? OR email = ?", s, s).First(&u).Error != nil || u.Banned {
+	if a.DB.Where("LOWER(username) = ? OR LOWER(email) = ?", s, s).First(&u).Error != nil || u.Banned {
 		fail(404, "user not found")
 	}
 	return u
