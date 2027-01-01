@@ -208,7 +208,7 @@ func (a *App) Migrate() error {
 	if a.DB.Dialector.Name() == "mysql" {
 		migration = migration.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci")
 	}
-	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &MessageView{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}); e != nil {
+	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &StoryView{}, &MessageView{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}); e != nil {
 		return e
 	}
 	return a.DB.Transaction(func(tx *gorm.DB) error {
