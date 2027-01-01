@@ -51,7 +51,7 @@ fun StoriesScreen(vm: MessengerViewModel) {
   LaunchedEffect(Unit) { vm.loadStories() }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     Field(caption, { caption = it }, "کپشن استوری")
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       FilterChip(audience == "public", { audience = "public" }, label = { Text("عمومی") }, colors = signalChipColors())
       FilterChip(audience == "contacts", { audience = "contacts" }, label = { Text("مخاطبان من") }, colors = signalChipColors())
       TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }, enabled = !vm.busy) {
@@ -183,8 +183,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       if (c.text("kind") != "direct") {
         item {
           Field(title, { title = it }, "عنوان")
-          Field(slug, { slug = it }, "آیدی عمومی")
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Field(slug, { slug = it }, "آیدی عمومی", error = rememberAvailability(vm, "conversation", slug, current = c.text("slug")))
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(public, { public = it }, colors = signalSwitchColors())
             Text("عمومی و قابل‌جستجو")
           }
@@ -226,7 +226,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
       }
       item {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           Switch(
             muted,
             { v ->
@@ -358,7 +358,7 @@ fun MemberDialog(
     text = {
       Column {
         names.forEach { (key, label) ->
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(state.contains(key), { v -> state = if (v) state + key else state - key }, colors = signalCheckboxColors())
             Text(label)
           }
