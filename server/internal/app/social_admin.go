@@ -254,16 +254,17 @@ func (a *App) adminUser(w http.ResponseWriter, r *http.Request, u User) {
 			}
 			values["role_id"] = role.ID
 		}
-		if e := tx.Model(&v).Updates(values).Error; e != nil {
-			return e
-		}
 		// Only real credential/role/ban changes end sessions. Editing name,
 		// username or badge (or re-saving unchanged email/role/ban values,
 		// which the admin dialog always sends) must keep the user logged in.
+		// Compare before Updates, which mutates v in place.
 		invalidate = b.Password != "" ||
 			(b.RoleID != nil && *b.RoleID != v.RoleID) ||
 			(b.Banned != nil && *b.Banned && !v.Banned) ||
 			(b.Email != nil && normalizeIdentity(*b.Email) != v.Email)
+		if e := tx.Model(&v).Updates(values).Error; e != nil {
+			return e
+		}
 		if invalidate {
 			if e := tx.Delete(&Session{}, "user_id = ?", v.ID).Error; e != nil {
 				return e
