@@ -37,8 +37,11 @@ export async function mediaBlob(session:Session,id:number,signal?:AbortSignal) {
   if(!response.ok)throw new ApiError(response.status,'Media unavailable');
   return response.blob();
 }
+export const defaultServer=(import.meta.env?.VITE_API_URL??'').replace(/\/+$/,'');
 export function loadSession():Session|null {
-  try {return JSON.parse(sessionStorage.getItem('baam-session')||localStorage.getItem('baam-session')||'null');}catch{return null;}
+  try {const s=JSON.parse(sessionStorage.getItem('baam-session')||localStorage.getItem('baam-session')||'null') as Session|null;
+    if(s&&defaultServer&&s.server!==defaultServer&&(s.server.includes('ccloudtvapp.com')||s.server.includes('example.com')))s.server=defaultServer;
+    return s;}catch{return null;}
 }
 export function saveSession(session:Session|null) {
   localStorage.removeItem('baam-session');sessionStorage.removeItem('baam-session');
