@@ -114,7 +114,7 @@ body{font-size:16px}.message-text{font-size:16px;line-height:1.9}.chat-row-title
 .reply-snippet[dir=ltr]{direction:ltr;text-align:left}
 
 /* Jump highlight (reply quote, pinned banner, reaction @ button) */
-@keyframes jump-highlight{0%,55%{box-shadow:0 0 0 3px var(--mint),0 0 0 6px rgba(166,214,188,.45)}100%{box-shadow:0 2px 5px -4px rgba(28,52,32,.2)}}
+@keyframes jump-highlight{0%,55%{box-shadow:0 0 0 3px var(--mint),0 0 0 7px rgba(166,214,188,.5);filter:brightness(1.12)}100%{box-shadow:0 2px 5px -4px rgba(28,52,32,.2);filter:none}}
 .message-row.jump-highlight .message-bubble{animation:jump-highlight 1.8s ease}
 @media(prefers-reduced-motion:reduce){.message-row.jump-highlight .message-bubble{animation:none;outline:3px solid var(--mint);outline-offset:2px}}
 
