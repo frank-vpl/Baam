@@ -302,5 +302,20 @@ class Api(val context: Context) {
       }
     }
 
+  /** True when the username/slug is free on the (optionally given) server. */
+  suspend fun availability(kind: String, value: String, server: String? = null): Boolean =
+    withContext(Dispatchers.IO) {
+      val base = (server?.trim()?.trimEnd('/')?.takeIf { it.startsWith("https://") } ?: store.server)
+      val req =
+        Request.Builder()
+          .url(base + "/v1/availability?kind=" + kind + "&value=" + value)
+          .header("Authorization", "Bearer " + store.token)
+          .build()
+      client.newCall(req).execute().use { r ->
+        if (!r.isSuccessful) throw IOException(persianServerError("", r.code))
+        JSONObject(r.body?.string().orEmpty()).optBoolean("available", true)
+      }
+    }
+
   fun mediaUrl(id: Long) = store.server + "/v1/media/$id?inline=1"
 }
