@@ -68,7 +68,7 @@ export function Empty({icon,heading,children}:{icon:ReactNode;heading:string;chi
 // Only the initial sign-in action shows a spinner; every in-app event
 // (chat open, list refresh, actions, older messages) is silent/background.
 export function Spinner(){return <LoaderCircle size={19} className="spin" aria-label="Loading"/>;}
-export function MediaView({media,onExpand,onLoaded,onEnded,autoPlay}:{media:Media;onExpand?:(url:string)=>void;onLoaded?:()=>void;onEnded?:()=>void;autoPlay?:boolean}) {
+export function MediaView({media,onExpand,onLoaded,onEnded,autoPlay,hideDownload}:{media:Media;onExpand?:(url:string)=>void;onLoaded?:()=>void;onEnded?:()=>void;autoPlay?:boolean;hideDownload?:boolean}) {
   const session=useContext(Connection),t=useText(),[url,setUrl]=useState(media.local??''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const ref=useRef<HTMLDivElement>(null),abort=useRef(new AbortController()),owned=useRef('');
   async function load(){
@@ -100,6 +100,6 @@ export function MediaView({media,onExpand,onLoaded,onEnded,autoPlay}:{media:Medi
       media.kind==='video'&&url?<video controls={!autoPlay} autoPlay={autoPlay} muted={autoPlay} src={url} playsInline preload="metadata" onLoadedData={onLoaded} onCanPlay={onLoaded} onError={onLoaded} onEnded={onEnded}/>:
       <button className="file-card" onClick={()=>void load()} disabled={busy} type="button">{media.kind==='document'?<FileText size={28}/>:<Play size={24}/>}<span><strong dir="auto">{media.name}</strong><small>{error||size(media.size)}</small></span>{media.kind==='document'&&<Download size={18}/>}</button>}
     {media.kind==='image'&&error&&<button className="text-button" onClick={()=>void load()}>{error} · {t('تلاش مجدد','Retry')}</button>}
-    {!autoPlay&&<button type="button" className="media-download" aria-label={t('دانلود','Download')} title={t('دانلود','Download')} onClick={e=>{e.stopPropagation();void download();}}><Download size={16}/></button>}
+    {!autoPlay&&!hideDownload&&<button type="button" className="media-download" aria-label={t('دانلود','Download')} title={t('دانلود','Download')} onClick={e=>{e.stopPropagation();void download();}}><Download size={16}/></button>}
   </div>;
 }

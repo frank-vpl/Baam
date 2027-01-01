@@ -68,6 +68,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var contactsQuery by mutableStateOf("")
   var pins by mutableStateOf<List<JSONObject>>(emptyList())
   var error by mutableStateOf("")
+  /** One-shot Android Toast message (download success, admin saves). */
+  var toast by mutableStateOf("")
+  fun showToast(message: String) { toast = message }
   var busy by mutableStateOf(false)
   var connected by mutableStateOf(false)
   var hasOlder by mutableStateOf(true)
@@ -782,7 +785,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       viewModelScope.launch {
         try {
           api.download(media, destination) { p -> downloads = downloads + (id to p) }
-          error = "دانلود کامل شد ✓"
+          showToast("دانلود با موفقیت انجام شد ✓")
         } catch (e: kotlinx.coroutines.CancellationException) {
           runCatching {
             android.provider.DocumentsContract.deleteDocument(

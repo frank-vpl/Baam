@@ -261,7 +261,7 @@ fun UserDialog(
               )
             if (password.isNotBlank()) body.put("password", password)
             vm.api.call("PATCH", "/admin/users/${user.optLong("id")}", body)
-            vm.error = "کاربر با موفقیت ویرایش شد ✓"
+            vm.showToast("کاربر با موفقیت ویرایش شد ✓")
             onSaved()
       }
     }
@@ -274,7 +274,7 @@ fun UserDialog(
     ) {
       vm.launch {
         vm.api.call("DELETE", "/admin/users/${user.optLong("id")}")
-        vm.error = "کاربر حذف شد ✓"
+        vm.showToast("کاربر حذف شد ✓")
         onSaved()
       }
     }
@@ -440,6 +440,7 @@ fun RoleDialog(
               "/admin/roles" + if (id == 0L) "" else "/$id",
               obj("name" to name, "permissions" to p, "limits" to l),
             )
+            vm.showToast("نقش با موفقیت ذخیره شد ✓")
             onSaved()
         }
       }
@@ -452,7 +453,7 @@ fun RoleDialog(
       ) {
         vm.launch {
           vm.api.call("DELETE", "/admin/roles/${role.optLong("id")}")
-          vm.error = "نقش حذف شد ✓"
+          vm.showToast("نقش حذف شد ✓")
           onSaved()
         }
       }
@@ -520,6 +521,7 @@ fun AdminSettings(vm: MessengerViewModel) {
               .put(k, (d.optJSONObject("upload") ?: JSONObject()).text(k).toLongOrNull() ?: error("حجم نامعتبر"))
           }
           data = vm.api.json("PUT", "/admin/settings", result)
+          vm.showToast("تنظیمات با موفقیت ذخیره شد ✓")
       }
     }
 }
@@ -565,9 +567,9 @@ fun AdminRetention(vm: MessengerViewModel) {
         "/admin/conversations/${c.optLong("id")}",
         obj("cleanup_exempt" to value),
       )
-      vm.error =
+      vm.showToast(
         if (value) "«${c.text("title")}» از پاک‌سازی معاف شد ✓"
-        else "معافیت «${c.text("title")}» برداشته شد ✓"
+        else "معافیت «${c.text("title")}» برداشته شد ✓")
       exemptEnd = false
       loadExempt()
       if (results.isNotEmpty()) search()
@@ -703,6 +705,7 @@ fun AdminRetention(vm: MessengerViewModel) {
           obj("days" to days.toInt(), "mode" to mode, "dry_run" to false),
         )
         preview = null
+        vm.showToast("پاک‌سازی با موفقیت انجام شد ✓")
       }
     }
   }
@@ -898,7 +901,7 @@ fun AdminExplore(vm: MessengerViewModel) {
         if (selected!!.text("kind") == "channel")
           payload.put("cleanup_exempt", cleanupExempt)
         vm.api.call("PATCH", "/admin/conversations/$target", payload)
-        vm.error = "تنظیمات اکسپلور با موفقیت ذخیره شد ✓"
+        vm.showToast("تنظیمات اکسپلور با موفقیت ذخیره شد ✓")
         selected = null
         search()
       }
@@ -1066,9 +1069,9 @@ fun AdminForcedMembership(vm: MessengerViewModel) {
             vm.api.call("PATCH", "/admin/conversations/$cid", obj("forced" to forced))
           }
         }
-        vm.error =
+        vm.showToast(
           if (forced) "عضویت اجباری «${c.text("title")}» فعال شد ✓"
-          else "عضویت اجباری «${c.text("title")}» برداشته شد ✓"
+          else "عضویت اجباری «${c.text("title")}» برداشته شد ✓")
         vm.refreshLists()
       } catch (e: Throwable) {
         forcedIds = if (forced) forcedIds - cid else forcedIds + cid
@@ -1256,7 +1259,7 @@ fun StorageSettings(vm: MessengerViewModel) {
             ),
           )
           password = ""; secretKey = ""
-          vm.error = "ذخیره‌سازی با موفقیت آزمایش و ذخیره شد ✓"
+          vm.showToast("ذخیره‌سازی با موفقیت آزمایش و ذخیره شد ✓")
         }
       },
       colors = signalButtonColors(),
@@ -1607,7 +1610,7 @@ fun AdminReports(vm: MessengerViewModel) {
       onAction = { status ->
         vm.launch {
           vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to status))
-          vm.error = if (status == "approved") "گزارش تأیید شد ✓" else "گزارش رد شد ✓"
+          vm.showToast(if (status == "approved") "گزارش تأیید شد ✓" else "گزارش رد شد ✓")
           selected = null
           load(true)
         }
@@ -1630,7 +1633,7 @@ fun AdminReports(vm: MessengerViewModel) {
     ) {
       vm.launch {
         vm.api.call("PATCH", "/admin/reports", obj("status" to status, "all" to true))
-        vm.error = if (status == "approved") "همهٔ گزارش‌ها تأیید شدند ✓" else "همهٔ گزارش‌ها رد شدند ✓"
+        vm.showToast(if (status == "approved") "همهٔ گزارش‌ها تأیید شدند ✓" else "همهٔ گزارش‌ها رد شدند ✓")
         load(true)
       }
     }
@@ -1644,7 +1647,7 @@ fun AdminReports(vm: MessengerViewModel) {
     ) {
       vm.launch {
         vm.api.call("DELETE", "/admin/reports/${rep.optLong("id")}")
-        vm.error = "گزارش حذف شد ✓"
+        vm.showToast("گزارش حذف شد ✓")
         load(true)
       }
     }
@@ -1658,7 +1661,7 @@ fun AdminReports(vm: MessengerViewModel) {
     ) {
       vm.launch {
         vm.api.call("DELETE", "/admin/reports")
-        vm.error = "همهٔ گزارش‌ها پاک‌سازی شدند ✓"
+        vm.showToast("همهٔ گزارش‌ها پاک‌سازی شدند ✓")
         load(true)
       }
     }

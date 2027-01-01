@@ -276,8 +276,18 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         }
       }
     var newestSeenId by remember(vm.selected?.optLong("id")) { mutableLongStateOf(0L) }
-    LaunchedEffect(scrolledUp, visibleMessages.firstOrNull()?.optLong("id")) {
-      if (!scrolledUp) newestSeenId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
+    var dismissedThroughId by remember(vm.selected?.optLong("id")) { mutableLongStateOf(0L) }
+    LaunchedEffect(scrolledUp, positioned, visibleMessages.firstOrNull()?.optLong("id")) {
+      if (!scrolledUp) {
+        newestSeenId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
+        // Reaching the bottom by hand clears the badge for good:
+        // remember how far the user has seen so a later recomposition
+        // (media loading, list updates) cannot bring the count back.
+        if (positioned) {
+          openingUnread = 0L
+          dismissedThroughId = maxOf(dismissedThroughId, newestSeenId)
+        }
+      }
     }
     LaunchedEffect(visibleMessages.size) {
       if (!positioned && visibleMessages.isNotEmpty()) {
@@ -295,11 +305,16 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         }
       }
     }
-    LaunchedEffect(scrolledUp) { if (!scrolledUp && positioned) openingUnread = 0L }
+    val newestId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
     val newBelow =
-      (if (scrolledUp && newestSeenId > 0)
-        visibleMessages.count { it.optLong("id") > newestSeenId && it.optLong("sender_id") != vm.userId }
-      else 0) + openingUnread.toInt()
+      if (newestId in 1..dismissedThroughId) 0
+      else
+        (if (scrolledUp && newestSeenId > 0)
+          visibleMessages.count {
+            it.optLong("id") > maxOf(newestSeenId, dismissedThroughId) &&
+              it.optLong("sender_id") != vm.userId
+          }
+        else 0) + openingUnread.toInt()
     val chatScope = rememberCoroutineScope()
     Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
@@ -370,6 +385,8 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           onClick = {
             openingUnread = 0L
             positioned = true
+            dismissedThroughId = maxOf(dismissedThroughId, newestId)
+            newestSeenId = maxOf(newestSeenId, newestId)
             chatScope.launch { list.animateScrollToItem(0) }
           },
           containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -195,8 +195,8 @@ fun AudioMiniPlayer() {
 
 /**
  * Incoming-message chat sound: a short tone bundled in the APK
- * (res/raw/chat_incoming.wav, generated locally — nothing is downloaded
- * from the internet), played through SoundPool on the notification
+ * (res/raw/chat_incoming.mp3, the owner's supplied recording bundled
+ * in the APK — nothing is downloaded), played through SoundPool on the notification
  * stream at full volume, throttled so a burst of messages never becomes
  * a burst of beeps. The pool is created and the sample preloaded on
  * first use; if a play arrives before loading finishes it is replayed

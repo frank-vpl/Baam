@@ -70,7 +70,7 @@ export function StoryViewer({stories,index,onClose,m,onMessage}:{stories:Story[]
   const when=new Date(story.created_at);
   const stamp=Number.isNaN(when.getTime())?'':`${when.getFullYear()}-${String(when.getMonth()+1).padStart(2,'0')}-${String(when.getDate()).padStart(2,'0')} ${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`;
   return <div className="story-fullscreen" role="dialog" aria-modal="true" aria-label={story.author.name}><div className="story-stage">
-    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView key={story.id} media={story.media} autoPlay={story.kind==='video'} onLoaded={()=>setMediaLoaded(true)} onEnded={()=>{if(!paused&&!overlay)next();}}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
+    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView key={story.id} media={story.media} hideDownload autoPlay={story.kind==='video'} onLoaded={()=>setMediaLoaded(true)} onEnded={()=>{if(!paused&&!overlay)next();}}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
     {needsLoad&&!mediaLoaded&&<div className="story-waiting" role="status" aria-label={t('در حال بارگذاری استوری','Waiting for story')}><span className="story-waiting-ring"/></div>}
     {story.kind!=='text'&&story.caption&&<p className="story-caption" dir="auto">{story.caption}</p>}
     <button type="button" className="story-tap story-tap-start" aria-label={t('قبلی','Previous')} onClick={previous}/>

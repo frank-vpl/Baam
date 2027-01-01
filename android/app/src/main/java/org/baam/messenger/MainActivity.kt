@@ -184,6 +184,14 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
   val snackbar = remember { SnackbarHostState() }
   var admin by remember { mutableStateOf(false) }
   var info by remember { mutableStateOf(false) }
+  val toastContext = androidx.compose.ui.platform.LocalContext.current
+  LaunchedEffect(vm.toast) {
+    if (vm.toast.isNotEmpty()) {
+      val t = vm.toast
+      vm.toast = ""
+      android.widget.Toast.makeText(toastContext, t, android.widget.Toast.LENGTH_SHORT).show()
+    }
+  }
   LaunchedEffect(vm.error, vm.me) {
     if (vm.error.isNotEmpty() && vm.me != null) {
       val e = vm.error

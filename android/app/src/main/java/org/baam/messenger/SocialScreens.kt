@@ -3,6 +3,8 @@ package org.baam.messenger
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
@@ -266,6 +268,8 @@ fun StoryViewer(
   var storyIdx by remember { mutableIntStateOf(0) }
   var progress by remember { mutableFloatStateOf(0f) }
   var paused by remember { mutableStateOf(false) }
+  var holdPaused by remember { mutableStateOf(false) }
+  val effectivePaused = paused || holdPaused
   var showViewers by remember { mutableStateOf(false) }
   var viewers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
   var viewersLoading by remember { mutableStateOf(false) }
@@ -303,17 +307,17 @@ fun StoryViewer(
     if (story.optLong("user_id") != vm.userId)
       runCatching { vm.api.call("POST", "/stories/${story.optLong("id")}/view") }
   }
-  LaunchedEffect(story.optLong("id"), paused, kind, mediaLoaded) {
+  LaunchedEffect(story.optLong("id"), effectivePaused, kind, mediaLoaded) {
     if (kind == "video") return@LaunchedEffect
     if (kind == "image" && media != null && !mediaLoaded) return@LaunchedEffect
     val totalMs = 5000L
     var elapsed = (progress * totalMs).toLong()
-    while (!paused && elapsed < totalMs) {
+    while (!effectivePaused && elapsed < totalMs) {
       kotlinx.coroutines.delay(50)
       elapsed += 50
       progress = elapsed.toFloat() / totalMs
     }
-    if (!paused && elapsed >= totalMs) next()
+    if (!effectivePaused && elapsed >= totalMs) next()
   }
   androidx.compose.ui.window.Dialog(
     onDismissRequest = onClose,
@@ -323,7 +327,7 @@ fun StoryViewer(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
       when {
         kind == "video" && media != null ->
-          StoryVideo(vm, media, paused, { progress = it }) { if (!paused) next() }
+          StoryVideo(vm, media, effectivePaused, { progress = it }) { if (!effectivePaused) next() }
         kind == "image" && media != null ->
           coil.compose.AsyncImage(
             coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
@@ -355,9 +359,25 @@ fun StoryViewer(
             )
           }
       }
-      // Tap zones: right = previous, left = next (RTL reading direction).
+      // Tap zones: right = previous, left = next (RTL reading
+      // direction). Holding the center pauses the story (progress
+      // bar and video); releasing resumes from the same point.
       Row(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxHeight().clickable { next() })
+        Box(
+          Modifier.weight(2f).fillMaxHeight().pointerInput(story.optLong("id")) {
+            detectTapGestures(
+              onPress = {
+                holdPaused = true
+                try {
+                  tryAwaitRelease()
+                } finally {
+                  holdPaused = false
+                }
+              }
+            )
+          }
+        )
         Box(Modifier.weight(1f).fillMaxHeight().clickable { previous() })
       }
       Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp)) {
