@@ -1626,9 +1626,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                               ?.optLong("sender_id") ?: 0L,
                           )
                           .firstOrNull { it > 0 } ?: 0L
+                      val chatRow = chats.firstOrNull { it.optLong("id") == cid }
                       val muted =
-                        chats.firstOrNull { it.optLong("id") == cid }?.optBoolean("muted") ==
-                          true
+                        chatRow?.optBoolean("muted") == true ||
+                          chatRow?.optBoolean("sound_muted") == true
                       if (senderId > 0 && senderId != userId && !muted) {
                         soundedMessageIds.add(mid)
                         if (soundedMessageIds.size > 200) soundedMessageIds.clear()
