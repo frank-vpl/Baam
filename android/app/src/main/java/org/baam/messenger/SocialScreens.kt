@@ -439,6 +439,7 @@ fun StoryVideo(
   )
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   val c = vm.selected ?: return
@@ -624,6 +625,58 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           ) {
             Text("ذخیره اطلاعات")
           }
+          Spacer(Modifier.height(14.dp))
+          Text("ری‌اکشن‌های مجاز", style = MaterialTheme.typography.titleSmall)
+          Text(
+            "اگر چیزی انتخاب نکنی همه مجازند. برای محدود کردن، فقط مجازها را انتخاب کن؛ ری‌اکشن‌های تند هم در فهرست هست.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          var allowedSel by
+            remember(c.optLong("id")) {
+              mutableStateOf(
+                runCatching {
+                    val a = org.json.JSONArray(c.text("allowed_reactions"))
+                    (0 until a.length()).map { a.optString(it) }.toSet()
+                  }
+                  .getOrDefault(emptySet())
+              )
+            }
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
+          ) {
+            ReactionPalette.forEach { emoji ->
+              FilterChip(
+                selected = emoji in allowedSel,
+                onClick = {
+                  allowedSel =
+                    if (emoji in allowedSel) allowedSel - emoji else allowedSel + emoji
+                },
+                label = { Text(emoji) },
+                colors = signalChipColors(),
+              )
+            }
+          }
+          Button(
+            onClick = {
+              vm.launch {
+                vm.selected =
+                  vm.api.json(
+                    "PATCH",
+                    "/conversations/$cid",
+                    obj(
+                      "allowed_reactions" to
+                        org.json.JSONArray(allowedSel.toList()),
+                    ),
+                  )
+                vm.error = "ری‌اکشن‌های مجاز ذخیره شد ✓"
+              }
+            },
+            shape = RoundedCornerShape(22.dp),
+            colors = signalButtonColors(),
+          ) { Text("ذخیره ری‌اکشن‌های مجاز") }
           Row {
             TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("تغییر عکس") }
             TextButton(onClick = { deletePhotoConfirm = true }) { Text("حذف عکس") }
