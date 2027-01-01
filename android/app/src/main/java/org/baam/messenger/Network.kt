@@ -15,6 +15,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -291,14 +295,40 @@ class Api(val context: Context) {
         }
     }
 
-  suspend fun download(media: JSONObject, destination: Uri) =
+  suspend fun download(
+    media: JSONObject,
+    destination: Uri,
+    onProgress: (Float) -> Unit = {},
+  ) =
     withContext(Dispatchers.IO) {
       val mediaId = media.optLong("id"); if (mediaId <= 0) throw IOException("فایل نامعتبر است")
-      client.newCall(request("/media/$mediaId").get().build()).execute().use { r ->
-        if (!r.isSuccessful) throw IOException("فایل موجود نیست")
-        (context.contentResolver.openOutputStream(destination) ?: throw IOException("ذخیره ممکن نشد")).use { out ->
-          r.body?.byteStream()?.use { it.copyTo(out, 65536) } ?: throw IOException("فایل موجود نیست")
+      val call = client.newCall(request("/media/$mediaId").get().build())
+      // Cancelling the coroutine aborts the HTTP call mid-stream.
+      val job = currentCoroutineContext()[Job]
+      val watcher = launch { job?.join(); if (job?.isCancelled == true) call.cancel() }
+      try {
+        call.execute().use { r ->
+          if (!r.isSuccessful) throw IOException("فایل موجود نیست")
+          val total = r.body?.contentLength()?.takeIf { it > 0 } ?: media.optLong("size")
+          (context.contentResolver.openOutputStream(destination)
+              ?: throw IOException("ذخیره ممکن نشد"))
+            .use { out ->
+              val input = r.body?.byteStream() ?: throw IOException("فایل موجود نیست")
+              val buffer = ByteArray(65536)
+              var done = 0L
+              while (true) {
+                ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                done += n
+                if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+              }
+              out.flush()
+            }
         }
+      } finally {
+        watcher.cancel()
       }
     }
 
