@@ -436,9 +436,10 @@ fun Header(
       ) {
         Text(
           title,
-          style = if (onBack == null && avatarName != null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
+          style = if (onBack == null && avatarName != null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
           maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          softWrap = false,
+          overflow = TextOverflow.Visible,
         )
         if (subtitle.isNotBlank())
           Text(
@@ -457,23 +458,21 @@ fun Header(
 
 @Composable
 fun Badge(color: String) {
-  val c =
+  val res =
     when (color) {
-      "blue" -> Color(0xFF1768BF)
-      "yellow" -> Color(0xFF916300)
-      "pink" -> Color(0xFFB63F83)
-      "red" -> Color(0xFFB3261E)
+      "blue" -> R.drawable.ic_verified_blue
+      "yellow" -> R.drawable.ic_verified_yellow
+      "pink" -> R.drawable.ic_verified_pink
+      "red" -> R.drawable.ic_verified_red
       else -> null
     }
-  if (c != null)
-    Surface(color = c, shape = CircleShape) {
-      Text(
-        "✓",
-        color = Color.White,
-        modifier = Modifier.padding(horizontal = 5.dp),
-        style = MaterialTheme.typography.labelSmall,
-      )
-    }
+  if (res != null)
+    Icon(
+      painterResource(res),
+      contentDescription = "نشان تأیید رسمی",
+      tint = Color.Unspecified,
+      modifier = Modifier.size(19.dp),
+    )
 }
 
 private val avatarPalette =
@@ -1368,6 +1367,19 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           colors = signalButtonColors(),
         ) {
           Text("پاک‌سازی")
+        }
+      }
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("ℹ️", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+          Text("نسخهٔ برنامه", style = MaterialTheme.typography.bodyLarge)
+          Text("بام " + BuildConfig.VERSION_NAME, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+          Text(BuildConfig.VERSION_NAME, color = SignalBlue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
         }
       }
     }
