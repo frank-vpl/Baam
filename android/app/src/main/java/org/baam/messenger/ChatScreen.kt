@@ -584,6 +584,7 @@ fun MessageBubble(
   val haptics = LocalHapticFeedback.current
   val density = LocalDensity.current
   var heartTick by remember(m.optLong("id")) { mutableIntStateOf(0) }
+  var showSeenBy by remember(m.optLong("id")) { mutableStateOf(false) }
   val heartScale = remember { Animatable(0f) }
   LaunchedEffect(heartTick) {
     if (heartTick > 0) {
@@ -778,13 +779,35 @@ fun MessageBubble(
                   style = MaterialTheme.typography.labelSmall,
                   color = contentColor.copy(alpha = 0.75f),
                 )
-              if (mine)
+              if (mine) {
+                val seenCount = m.optInt("seen_count")
+                if (seenCount > 0)
+                  Row(
+                    Modifier.clickable { showSeenBy = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.ic_eye),
+                      contentDescription = "دیده‌شده",
+                      tint = Color(0xFF8CE8FF),
+                      modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                      seenCount.toString(),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color(0xFF8CE8FF),
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
                 Icon(
                   painterResource(R.drawable.ic_done_all),
-                  contentDescription = "ارسال شد",
-                  tint = contentColor.copy(alpha = 0.85f),
+                  contentDescription = if (seenCount > 0) "سین شد" else "ارسال شد، هنوز سین نشده",
+                  tint =
+                    if (seenCount > 0) Color(0xFF8CE8FF) else contentColor.copy(alpha = 0.5f),
                   modifier = Modifier.size(16.dp),
                 )
+              }
             }
           }
         }
@@ -827,6 +850,38 @@ fun MessageBubble(
       }
     }
   }
+  if (showSeenBy)
+    AlertDialog(
+      onDismissRequest = { showSeenBy = false },
+      shape = RoundedCornerShape(28.dp),
+      title = { Text("سین‌شده توسط") },
+      text = {
+        val seenBy = m.optJSONArray("seen_by")?.objects().orEmpty()
+        if (seenBy.isEmpty()) Text("هنوز کسی این پیام را ندیده است.")
+        else
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            seenBy.forEach { reader ->
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(vm, reader.text("name"), reader.optLong("avatar_id"), 40)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                  Text(
+                    reader.text("name").ifBlank { reader.text("username") },
+                    style = MaterialTheme.typography.titleSmall,
+                  )
+                  if (reader.text("username").isNotBlank())
+                    Text(
+                      "@" + reader.text("username"),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+              }
+            }
+          }
+      },
+      confirmButton = { TextButton(onClick = { showSeenBy = false }) { Text("بستن") } },
+    )
 }
 
 @Composable

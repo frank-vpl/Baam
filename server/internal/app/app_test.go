@@ -450,3 +450,18 @@ func TestReportReasonEncryptionAndAccess(t *testing.T) {
 		t.Fatal("admin cannot read report")
 	}
 }
+
+func TestSeenReceipts(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	mid1 := h.send(cid, "seen-client-1", "hello seen")
+	list := h.call(h.one, "GET", fmt.Sprintf("/conversations/%d/messages", cid), nil, 200)
+	if !bytes.Contains(list, []byte(`"seen_count":0`)) {
+		t.Fatalf("unseen message must report seen_count 0: %s", list)
+	}
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", cid), map[string]any{"message_id": mid1}, 200)
+	list = h.call(h.one, "GET", fmt.Sprintf("/conversations/%d/messages", cid), nil, 200)
+	if !bytes.Contains(list, []byte(`"seen_count":1`)) || !bytes.Contains(list, []byte(`"username":"bob"`)) {
+		t.Fatalf("seen message must report reader: %s", list)
+	}
+}

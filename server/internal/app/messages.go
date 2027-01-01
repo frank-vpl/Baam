@@ -37,6 +37,16 @@ func (a *App) messageView(m Message, u User) map[string]any {
 	if a.DB.First(&sender, m.SenderID).Error == nil {
 		view["sender"] = publicUser(sender)
 	}
+	// Seen receipts: members (other than the sender) whose read cursor
+	// has reached this message.
+	var readers []User
+	check(a.DB.Where("id IN (?)", a.DB.Model(&Member{}).Select("user_id").Where("conversation_id = ? AND user_id <> ? AND read_id >= ?", m.ConversationID, m.SenderID, m.ID)).Order("id ASC").Find(&readers).Error)
+	seenBy := []any{}
+	for _, reader := range readers {
+		seenBy = append(seenBy, publicUser(reader))
+	}
+	view["seen_count"] = len(seenBy)
+	view["seen_by"] = seenBy
 	if m.Deleted {
 		return view
 	}
@@ -401,7 +411,7 @@ func (a *App) markRead(w http.ResponseWriter, r *http.Request, u User) {
 		fail(400, "wrong conversation")
 	}
 	check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ? AND read_id < ?", c.ID, u.ID, m.ID).Update("read_id", m.ID).Error)
-	a.broadcast(c.ID, "message.read", map[string]any{"conversation_id": c.ID, "user_id": u.ID, "message_id": m.ID})
+	a.broadcast(c.ID, "message.read", map[string]any{"conversation_id": c.ID, "user_id": u.ID, "message_id": m.ID, "reader": publicUser(u)})
 	respond(w, 200, map[string]bool{"ok": true})
 }
 func purgeMessage(tx *gorm.DB, mid uint64) error {

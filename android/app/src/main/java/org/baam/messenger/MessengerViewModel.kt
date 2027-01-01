@@ -581,6 +581,32 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID)) }
   }
 
+  /** Live seen receipts: mark my messages up to the reader's cursor. */
+  private fun applyRead(event: JSONObject) {
+    val cid = event.optLong("conversation_id")
+    val readerId = event.optLong("user_id")
+    val upTo = event.optLong("message_id")
+    if (selected?.optLong("id") != cid || readerId <= 0L || readerId == userId || upTo <= 0L)
+      return
+    val reader = event.optJSONObject("reader")
+    messages =
+      messages.map { m ->
+        if (m.optLong("sender_id") != userId || m.optLong("id") > upTo) m
+        else {
+          val copy = JSONObject(m.toString())
+          val seenBy = copy.optJSONArray("seen_by") ?: org.json.JSONArray()
+          val already =
+            (0 until seenBy.length()).any { seenBy.optJSONObject(it)?.optLong("id") == readerId }
+          if (!already) {
+            seenBy.put(reader ?: JSONObject().put("id", readerId))
+            copy.put("seen_by", seenBy)
+            copy.put("seen_count", seenBy.length())
+          }
+          copy
+        }
+      }
+  }
+
   private fun connect() {
     retry?.cancel()
     socket?.cancel()
@@ -605,6 +631,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                     refreshLists()
                     if (selected != null) refreshMessages()
                   }
+                  "message.read" -> applyRead(e)
                   "message.created",
                   "message.updated",
                   "message.deleted" -> {
