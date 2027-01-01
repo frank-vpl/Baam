@@ -529,7 +529,7 @@ func (a *App) deliverMessage(w http.ResponseWriter, u User, c Conversation, mem 
 		check(err)
 	}
 	_ = a.DB.Model(&Member{}).Where("conversation_id = ?", c.ID).Update("hidden_chat", false).Error
-	a.broadcast(c.ID, "message.created", map[string]any{"conversation_id": c.ID, "message_id": m.ID})
+	a.broadcast(c.ID, "message.created", map[string]any{"conversation_id": c.ID, "message_id": m.ID, "sender_id": m.SenderID})
 	respond(w, 201, a.messageView(m, u))
 }
 
