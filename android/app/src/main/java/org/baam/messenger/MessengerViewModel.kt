@@ -203,7 +203,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
   /** Incoming chat sound; default on, persisted toggle in app settings. */
   var chatSoundEnabled by mutableStateOf(api.store.chatSoundEnabled)
-  fun setChatSoundEnabled(enabled: Boolean) {
+  fun updateChatSoundEnabled(enabled: Boolean) {
     chatSoundEnabled = enabled
     api.store.chatSoundEnabled = enabled
   }

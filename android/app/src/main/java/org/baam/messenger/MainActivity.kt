@@ -1542,7 +1542,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         }
         Switch(
           vm.chatSoundEnabled,
-          { vm.setChatSoundEnabled(it) },
+          { vm.updateChatSoundEnabled(it) },
           colors = signalSwitchColors(),
         )
       }
