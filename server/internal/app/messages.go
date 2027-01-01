@@ -398,6 +398,14 @@ func (a *App) react(w http.ResponseWriter, r *http.Request, u User) {
 	if b.Emoji == "" {
 		check(a.DB.Delete(&Reaction{}, "message_id = ? AND user_id = ?", m.ID, u.ID).Error)
 	} else {
+		var conv Conversation
+		if a.DB.First(&conv, m.ConversationID).Error == nil && conv.AllowedReactions != "" {
+			var allowed []string
+			_ = json.Unmarshal([]byte(conv.AllowedReactions), &allowed)
+			if len(allowed) > 0 && !contains(allowed, b.Emoji) {
+				fail(403, "reaction not allowed in this conversation")
+			}
+		}
 		check(a.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}, {Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"emoji"})}).Create(&Reaction{MessageID: m.ID, UserID: u.ID, Emoji: b.Emoji}).Error)
 	}
 	a.broadcast(m.ConversationID, "message.updated", map[string]any{"conversation_id": m.ConversationID, "message_id": m.ID})
