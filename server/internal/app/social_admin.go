@@ -76,7 +76,11 @@ func (a *App) stories(w http.ResponseWriter, r *http.Request, u User) {
 		if s.MediaID == 0 {
 			kind = "text"
 		}
-		out = append(out, map[string]any{"id": s.ID, "user_id": s.UserID, "author": publicUser(author), "media": m, "kind": kind, "caption": a.unseal(s.Caption), "audience": s.Audience, "created_at": s.CreatedAt, "expires_at": s.ExpiresAt})
+		var views int64
+		if s.UserID == u.ID {
+			_ = a.DB.Model(&StoryView{}).Where("story_id = ?", s.ID).Count(&views).Error
+		}
+		out = append(out, map[string]any{"id": s.ID, "user_id": s.UserID, "author": publicUser(author), "media": m, "kind": kind, "caption": a.unseal(s.Caption), "audience": s.Audience, "created_at": s.CreatedAt, "expires_at": s.ExpiresAt, "view_count": views})
 	}
 	respond(w, 200, out)
 }
@@ -117,8 +121,43 @@ func (a *App) createStory(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 201, map[string]any{"id": s.ID, "expires_at": s.ExpiresAt})
 }
 func (a *App) deleteStory(w http.ResponseWriter, r *http.Request, u User) {
+	check(a.DB.Delete(&StoryView{}, "story_id = ?", id(r)).Error)
 	check(a.DB.Delete(&Story{}, "id = ? AND user_id = ?", id(r), u.ID).Error)
 	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) viewStory(w http.ResponseWriter, r *http.Request, u User) {
+	var s Story
+	if a.DB.First(&s, id(r)).Error != nil || s.ExpiresAt.Before(time.Now()) {
+		fail(404, "story not found")
+	}
+	if !a.canSeeStory(u, s) {
+		fail(403, "access denied")
+	}
+	if s.UserID != u.ID {
+		check(a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&StoryView{StoryID: s.ID, UserID: u.ID}).Error)
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}
+// storyViewers is owner-only, cursor-paginated by viewer user id.
+func (a *App) storyViewers(w http.ResponseWriter, r *http.Request, u User) {
+	var s Story
+	if a.DB.First(&s, id(r)).Error != nil {
+		fail(404, "story not found")
+	}
+	if s.UserID != u.ID {
+		fail(403, "only the story owner can see viewers")
+	}
+	q := a.DB.Where("id IN (?)", a.DB.Model(&StoryView{}).Select("user_id").Where("story_id = ?", s.ID)).Order("id ASC").Limit(limit(r))
+	if v := cursor(r, "after"); v > 0 {
+		q = q.Where("id > ?", v)
+	}
+	var viewers []User
+	check(q.Find(&viewers).Error)
+	out := []any{}
+	for _, v := range viewers {
+		out = append(out, publicUser(v))
+	}
+	respond(w, 200, out)
 }
 func (a *App) report(w http.ResponseWriter, r *http.Request, u User) {
 	if !a.rate("report:"+jsonString(u.ID), 10, time.Hour) {
