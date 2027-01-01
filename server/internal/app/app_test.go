@@ -634,3 +634,21 @@ func TestAdminEditBadgeKeepsSession(t *testing.T) {
 	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", carol.ID), map[string]any{"role_id": role}, 200)
 	h.call(h.three, "GET", "/me", nil, 401)
 }
+
+func TestHubEmitFullQueueDropsEventKeepsConnection(t *testing.T) {
+	hub := NewHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &socketClient{send: make(chan []byte, 1), ctx: ctx, cancel: cancel}
+	hub.users[1] = map[*socketClient]bool{c: true}
+	hub.Emit(1, map[string]any{"type": "one"})
+	hub.Emit(1, map[string]any{"type": "two"}) // queue full: drop, don't cancel
+	select {
+	case <-ctx.Done():
+		t.Fatal("full send queue must not cancel the socket connection")
+	default:
+	}
+	if len(c.send) != 1 {
+		t.Fatalf("expected 1 queued event, got %d", len(c.send))
+	}
+}
