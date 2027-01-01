@@ -1,6 +1,10 @@
 package org.baam.messenger
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
@@ -33,6 +37,68 @@ fun obj(vararg pairs: Pair<String, Any?>) =
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 
 fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key, "")
+
+
+// Compress images before upload: cap the long edge and re-encode as JPEG
+// quality 88 so story/attachment photos shrink a lot with no visible
+// quality loss. Returns null (send original) for GIFs, failures, or when
+// re-encoding would not make the file smaller.
+private fun compressImage(
+  context: Context,
+  uri: Uri,
+  purpose: String,
+  originalSize: Long,
+): ByteArray? =
+  runCatching {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    val maxDim = when (purpose) { "avatar" -> 1024; "story" -> 1920; else -> 2560 }
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim)
+      sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    var bitmap =
+      resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        ?: return@runCatching null
+    // Respect EXIF orientation so re-encoded photos are not rotated.
+    val orientation =
+      resolver.openInputStream(uri)?.use {
+        runCatching {
+          ExifInterface(it).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL,
+          )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+      } ?: ExifInterface.ORIENTATION_NORMAL
+    val degrees =
+      when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+      }
+    if (degrees != 0f) {
+      val matrix = Matrix().apply { postRotate(degrees) }
+      bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+    val longEdge = maxOf(bitmap.width, bitmap.height)
+    if (longEdge > maxDim) {
+      val scale = maxDim.toFloat() / longEdge
+      bitmap =
+        Bitmap.createScaledBitmap(
+          bitmap,
+          (bitmap.width * scale).toInt().coerceAtLeast(1),
+          (bitmap.height * scale).toInt().coerceAtLeast(1),
+          true,
+        )
+    }
+    val out = java.io.ByteArrayOutputStream()
+    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)) return@runCatching null
+    val bytes = out.toByteArray()
+    if (originalSize > 0 && bytes.size >= originalSize) null else bytes
+  }.getOrNull()
 
 class SessionStore(context: Context) {
   private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -307,13 +373,27 @@ class Api(val context: Context) {
       val type =
         if (uri.scheme == "file" && name.endsWith(".aac")) "audio/aac"
         else resolver.getType(uri) ?: "application/octet-stream"
+      val compressed =
+        if ((kind == "image" || kind == "avatar") && type.startsWith("image/") && type != "image/gif")
+          compressImage(context, uri, purpose, size)
+        else null
+      if (compressed != null) {
+        name = name.substringBeforeLast('.', name) + ".jpg"
+        size = compressed.size.toLong()
+      }
       val stream =
         object : RequestBody() {
-          override fun contentType() = type.toMediaType()
+          override fun contentType() =
+            (if (compressed != null) "image/jpeg" else type).toMediaType()
 
           override fun contentLength() = size
 
           override fun writeTo(sink: BufferedSink) {
+            if (compressed != null) {
+              sink.write(compressed)
+              onProgress(1f)
+              return
+            }
             (resolver.openInputStream(uri) ?: throw IOException("فایل خوانده نشد")).use { input ->
               val buffer = ByteArray(65536)
               var done = 0L
