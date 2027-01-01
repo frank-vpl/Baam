@@ -115,6 +115,7 @@ func (a *App) Handler() http.Handler {
 	route("GET", "/admin/reports", a.reports)
 	route("PATCH", "/admin/reports/{id}", a.closeReport)
 	route("PATCH", "/admin/conversations/{id}", a.adminConversation)
+	route("GET", "/admin/conversations", a.adminConversationSearch)
 	route("GET", "/admin/audit", func(w http.ResponseWriter, r *http.Request, u User) {
 		a.require(u, "admin.settings")
 		var xs []Audit
