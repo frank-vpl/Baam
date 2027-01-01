@@ -146,6 +146,16 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     registerPush(api)
   }
 
+  /** Zero a chat's unread badge locally, immediately (realtime read state). */
+  fun clearUnread(cid: Long) {
+    if (cid <= 0) return
+    chats =
+      chats.map { c ->
+        if (c.optLong("id") != cid || c.optInt("unread_count") == 0) c
+        else JSONObject(c.toString()).put("unread_count", 0)
+      }
+  }
+
   suspend fun refreshLists() {
     chats = api.list("/conversations")
     invitations = api.list("/invitations")
@@ -219,6 +229,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun openChat(chat: JSONObject) = launch {
+    clearUnread(chat.optLong("id"))
     selected = chat
     reply = null
     editing = null
@@ -238,8 +249,13 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     messages = loaded
     hasOlder = loaded.size == 30
     val newest = loaded.firstOrNull()?.optLong("id") ?: 0
-    if (newest > 0)
+    if (newest > 0) {
+      clearUnread(cid)
       runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to newest)) }
+      // Re-sync the list so the badge cannot resurrect from a stale fetch.
+      runCatching { refreshLists() }
+      clearUnread(cid)
+    }
   }
 
   fun older() {
@@ -777,8 +793,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         .filter { it.optLong("id") > 0 }
         .distinctBy { it.optLong("id") }
         .sortedByDescending { it.optLong("id") }
-    if (created && updated != null)
+    if (created && updated != null) {
+      clearUnread(cid)
       runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID)) }
+      clearUnread(cid)
+    }
   }
 
   /** Live seen receipts: mark my messages up to the reader's cursor. */
@@ -836,7 +855,14 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                     refreshLists()
                     if (selected != null) refreshMessages()
                   }
-                  "message.read" -> applyRead(e)
+                  "message.read" -> {
+                    if (e.optLong("user_id") == userId) {
+                      // Read on another device / just now: badge drops live.
+                      clearUnread(e.optLong("conversation_id"))
+                      refreshLists()
+                      clearUnread(e.optLong("conversation_id"))
+                    } else applyRead(e)
+                  }
                   "message.created",
                   "message.updated",
                   "message.deleted",
