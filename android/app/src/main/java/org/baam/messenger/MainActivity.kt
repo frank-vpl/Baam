@@ -1021,6 +1021,12 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
         when (tab) {
           0 ->
             Column {
+              LaunchedEffect(search) {
+                if (search.isNotBlank()) {
+                  kotlinx.coroutines.delay(300)
+                  vm.search(search)
+                }
+              }
               TextField(
                 value = search,
                 onValueChange = { search = it },
@@ -1076,7 +1082,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                 ) {
                   Icon(painterResource(R.drawable.ic_search), contentDescription = null)
                   Spacer(Modifier.width(6.dp))
-                  Text("جستجوی گروه و کانال عمومی")
+                  Text("جستجوی کاربر، گروه و کانال عمومی")
                 }
               val homeStories = vm.storyList.filter { it.optLong("user_id") == vm.userId || vm.contacts.any { c -> c.optLong("id") == it.optLong("user_id") } }
               if (search.isBlank() && homeStories.isNotEmpty()) {
@@ -1117,13 +1123,44 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
               val chatListState = rememberLazyListState()
               // A new filter is a new list: start from its top.
               LaunchedEffect(vm.chatFilter) { chatListState.scrollToItem(0) }
-              InfiniteScrollEffect(chatListState, vm.chats.size) { vm.loadMoreChats() }
+              InfiniteScrollEffect(
+                chatListState,
+                if (search.isNotBlank()) vm.searchResults.size + vm.searchUsers.size
+                else vm.chats.size,
+              ) {
+                if (search.isNotBlank()) vm.search(search, more = true) else vm.loadMoreChats()
+              }
               LazyColumn(
                 state = chatListState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 12.dp),
               ) {
                 if (search.isNotBlank()) {
+                  items(vm.searchUsers, key = { "search-user-${it.optLong("id")}" }) { u ->
+                    Row(
+                      Modifier.fillMaxWidth()
+                        .clickable { vm.openPendingDirect(u) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Avatar(vm, u.text("name"), u.optLong("avatar_id"), 52)
+                      Spacer(Modifier.width(14.dp))
+                      Column(Modifier.weight(1f)) {
+                        Row(
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                          Text(u.text("name"), style = MaterialTheme.typography.titleMedium)
+                          Badge(u.text("badge"))
+                        }
+                        UsernameText(
+                          u.text("username"),
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                      Text("پیام", color = SignalBlue, style = MaterialTheme.typography.labelLarge)
+                    }
+                  }
                   items(vm.searchResults, key = { "search-${it.optLong("id")}" }) { c ->
                     ChatTile(vm, c) { vm.join(c.text("slug")) }
                   }
@@ -1253,14 +1290,17 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
           1 -> StoriesScreen(vm)
           2 -> {
             LaunchedEffect(Unit) { vm.loadExplore() }
-            var exploreQuery by remember { mutableStateOf("") }
-            var exploreKind by remember { mutableStateOf("all") }
+            var exploreQuery by remember { mutableStateOf(vm.exploreQuery) }
+            var exploreKind by remember { mutableStateOf(vm.exploreKind) }
+            LaunchedEffect(exploreQuery, exploreKind) {
+              vm.exploreQuery = exploreQuery
+              vm.exploreKind = exploreKind
+              kotlinx.coroutines.delay(300)
+              vm.loadExplore()
+            }
             val exploreState = rememberLazyListState()
             InfiniteScrollEffect(exploreState, vm.explore.size) { vm.loadExplore(true) }
-            val shownExplore = vm.explore.filter { c ->
-              (exploreKind == "all" || c.text("kind") == exploreKind) &&
-                (exploreQuery.isBlank() || c.text("title").contains(exploreQuery, true) || c.text("slug").contains(exploreQuery, true) || c.text("bio").contains(exploreQuery, true))
-            }
+            val shownExplore = vm.explore
             Column(Modifier.fillMaxSize()) {
               Text("اکسپلور", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
               TextField(value = exploreQuery, onValueChange = { exploreQuery = it }, placeholder = { Text("جستجوی کانال و گروه") }, leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -1453,8 +1493,16 @@ fun ContactsScreen(vm: MessengerViewModel) {
   var identity by remember { mutableStateOf("") }
   var deleteTarget by remember { mutableStateOf<JSONObject?>(null) }
   var previewTarget by remember { mutableStateOf<JSONObject?>(null) }
+  var contactSearch by remember { mutableStateOf(vm.contactsQuery) }
   LaunchedEffect(Unit) { vm.loadContacts() }
+  LaunchedEffect(contactSearch) {
+    vm.contactsQuery = contactSearch
+    kotlinx.coroutines.delay(300)
+    vm.loadContacts()
+  }
   Column(Modifier.padding(horizontal = 16.dp)) {
+    Field(contactSearch, { contactSearch = it }, "جستجوی مخاطب با نام یا @آیدی")
+    Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Box(Modifier.weight(1f)) { Field(identity, { identity = it }, "افزودن با ایمیل یا آیدی") }
       Spacer(Modifier.width(8.dp))
