@@ -212,21 +212,26 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
       itemsIndexed(visible, key = { _, it -> it.optLong("id") }) { index, m ->
         val older = visible.getOrNull(index + 1)
-        if (
-          older == null ||
-            parseServerTime(older.text("created_at"))?.toLocalDate() !=
-              parseServerTime(m.text("created_at"))?.toLocalDate()
-        )
-          DateSeparator(m.text("created_at"))
-        MessageBubble(
-          vm,
-          m,
-          onActions = { chosen = m },
-          onDownload = { media ->
-            pendingDownload = media
-            downloader.launch(media.text("name").ifBlank { "file" })
-          },
-        )
+        // Explicit Column: with reverseLayout the LazyColumn would otherwise
+        // stack an item's children bottom-to-top, putting the date separator
+        // below the first message of the day instead of above it.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (
+            older == null ||
+              parseServerTime(older.text("created_at"))?.toLocalDate() !=
+                parseServerTime(m.text("created_at"))?.toLocalDate()
+          )
+            DateSeparator(m.text("created_at"))
+          MessageBubble(
+            vm,
+            m,
+            onActions = { chosen = m },
+            onDownload = { media ->
+              pendingDownload = media
+              downloader.launch(media.text("name").ifBlank { "file" })
+            },
+          )
+        }
       }
       if (vm.loadingOlder)
         item {
@@ -235,7 +240,34 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           }
         }
     }
-    val quoting = vm.editing ?: vm.reply
+    // Channels are broadcast-only: only the owner and members with the
+    // "post" permission (server-provided can_post) get a composer.
+    val canPost =
+      chat?.text("kind") != "channel" ||
+        chat.optBoolean("can_post") ||
+        (vm.userId > 0 && chat.optLong("owner_id") == vm.userId)
+    if (!canPost)
+      Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        Row(
+          Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            painterResource(R.drawable.ic_info),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Text(
+            "امکان ارسال پیام در این کانال نیست؛ فقط مدیران می‌توانند پیام بفرستند.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    val quoting = if (canPost) vm.editing ?: vm.reply else null
     if (quoting != null)
       Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
@@ -270,7 +302,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           }
         }
       }
-    if (vm.attachments.isNotEmpty())
+    if (canPost && vm.attachments.isNotEmpty())
       Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -292,7 +324,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           )
         }
       }
-    if (showAttach)
+    if (canPost && showAttach)
       Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -324,6 +356,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             showPoll = true
           }
       }
+    if (canPost)
     Row(
       Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
       verticalAlignment = Alignment.Bottom,
@@ -404,7 +437,13 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       title = { Text("فوروارد به") },
       text = {
         LazyColumn {
-          items(vm.chats, key = { it.optLong("id") }) { target ->
+          items(
+            vm.chats.filter {
+              it.text("kind") != "channel" || it.optBoolean("can_post") ||
+                (vm.userId > 0 && it.optLong("owner_id") == vm.userId)
+            },
+            key = { it.optLong("id") },
+          ) { target ->
             Row(
               Modifier.fillMaxWidth()
                 .clickable {
