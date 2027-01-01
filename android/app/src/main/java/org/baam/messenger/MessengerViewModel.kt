@@ -49,6 +49,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var reply by mutableStateOf<JSONObject?>(null)
   var editing by mutableStateOf<JSONObject?>(null)
   var typing by mutableStateOf("")
+  var liked by mutableStateOf(api.store.liked)
   private var socket: WebSocket? = null
   private var retry: Job? = null
   private var reconnectDelay = 1000L
@@ -293,26 +294,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         api.call("PUT", "/messages/$mid/pin", obj("pinned" to false))
         pins = pins.filterNot { it.optLong("id") == mid }
       }
-      "react" -> {
-        api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
-        messages =
-          messages.map { msg ->
-            if (msg.optLong("id") != mid) msg
-            else
-              runCatching {
-                  val copy = JSONObject(msg.toString())
-                  val reactions =
-                    copy.optJSONArray("reactions")?.objects()?.toMutableList() ?: mutableListOf()
-                  val heart = reactions.firstOrNull { it.text("emoji") == "❤" }
-                  if (heart == null)
-                    reactions.add(obj("emoji" to "❤", "count" to 1))
-                  else heart.put("count", heart.optInt("count") + 1)
-                  copy.put("reactions", JSONArray(reactions))
-                  copy
-                }
-                .getOrDefault(msg)
-          }
-      }
+      "react" -> toggleHeart(m)
       "report" ->
         api.call(
           "POST",
@@ -323,6 +305,65 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     // Best-effort pin sync only; never let it fail the action itself.
     if (cid > 0 && (action == "pin" || action == "unpin") && selected?.optLong("id") == cid)
       runCatching { pins = api.list("/conversations/$cid/pins") }
+  }
+
+  private fun adjustReaction(mid: Long, emoji: String, delta: Int) {
+    messages =
+      messages.map { msg ->
+        if (msg.optLong("id") != mid) msg
+        else
+          runCatching {
+              val copy = JSONObject(msg.toString())
+              val reactions =
+                copy.optJSONArray("reactions")?.objects()?.toMutableList() ?: mutableListOf()
+              val entry = reactions.firstOrNull { it.text("emoji") == emoji }
+              if (entry == null) {
+                if (delta > 0) reactions.add(obj("emoji" to emoji, "count" to delta))
+              } else {
+                val next = entry.optInt("count") + delta
+                if (next <= 0) reactions.remove(entry) else entry.put("count", next)
+              }
+              copy.put("reactions", JSONArray(reactions))
+              copy
+            }
+            .getOrDefault(msg)
+      }
+  }
+
+  /** Telegram-style heart toggle: like, tap again to unlike. */
+  fun toggleHeart(m: JSONObject) = launch {
+    val mid = m.optLong("id")
+    if (mid <= 0) return@launch
+    if (mid in liked) {
+      // Empty emoji clears my reaction on the server.
+      api.call("PUT", "/messages/$mid/reaction", obj("emoji" to ""))
+      liked = liked - mid
+      api.store.liked = liked
+      adjustReaction(mid, "❤", -1)
+    } else {
+      api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
+      liked = liked + mid
+      api.store.liked = liked
+      adjustReaction(mid, "❤", +1)
+    }
+  }
+
+  /** Tap on a reaction chip: mine toggles off, others' adds my reaction. */
+  fun reactEmoji(m: JSONObject, emoji: String) {
+    if (emoji == "❤" || emoji == "❤️") toggleHeart(m)
+    else
+      launch {
+        val mid = m.optLong("id")
+        if (mid <= 0) return@launch
+        val wasLiked = mid in liked
+        api.call("PUT", "/messages/$mid/reaction", obj("emoji" to emoji))
+        if (wasLiked) {
+          liked = liked - mid
+          api.store.liked = liked
+          adjustReaction(mid, "❤", -1)
+        }
+        adjustReaction(mid, emoji, +1)
+      }
   }
 
   fun forward(m: JSONObject, target: JSONObject) = launch {

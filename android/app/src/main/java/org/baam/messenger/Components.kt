@@ -1,0 +1,246 @@
+package org.baam.messenger
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import java.time.LocalDate
+import org.json.JSONObject
+
+/** Primary (Signal blue) button colors with guaranteed white text in both themes. */
+@Composable
+fun signalButtonColors() =
+  ButtonDefaults.buttonColors(
+    containerColor = SignalBlue,
+    contentColor = Color.White,
+    disabledContainerColor = SignalBlue.copy(alpha = 0.45f),
+    disabledContentColor = Color.White.copy(alpha = 0.85f),
+  )
+
+/** Selected chips: blue fill, white label/icon — readable in dark and light. */
+@Composable
+fun signalChipColors() =
+  FilterChipDefaults.filterChipColors(
+    selectedContainerColor = SignalBlue,
+    selectedLabelColor = Color.White,
+    selectedLeadingIconColor = Color.White,
+  )
+
+@Composable
+fun signalSwitchColors() =
+  SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = SignalBlue,
+    checkedBorderColor = SignalBlue,
+  )
+
+@Composable
+fun signalCheckboxColors() =
+  CheckboxDefaults.colors(checkedColor = SignalBlue, checkmarkColor = Color.White)
+
+/** Shared confirmation gate for every destructive or sensitive action. */
+@Composable
+fun ConfirmDialog(
+  title: String,
+  text: String,
+  confirmLabel: String,
+  danger: Boolean = true,
+  onDismiss: () -> Unit,
+  onConfirm: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = { Text(title, fontWeight = FontWeight.Bold) },
+    text = { Text(text) },
+    confirmButton = {
+      Button(
+        onClick = {
+          onConfirm()
+          onDismiss()
+        },
+        shape = RoundedCornerShape(20.dp),
+        colors =
+          if (danger)
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            )
+          else signalButtonColors(),
+      ) {
+        Text(confirmLabel)
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+  )
+}
+
+/** Round, soft-surface icon action used by the modern top bar. */
+@Composable
+fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
+  FilledIconButton(
+    onClick = onClick,
+    colors =
+      IconButtonDefaults.filledIconButtonColors(
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+      ),
+    modifier = Modifier.size(42.dp),
+  ) {
+    Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(21.dp))
+  }
+}
+
+/** Short human snippet of a message, for quotes and previews. */
+fun messageSnippet(m: JSONObject): String {
+  val text = m.text("body").ifBlank { m.text("caption") }
+  if (text.isNotBlank()) return text
+  return when (m.text("kind")) {
+    "image" -> "🖼 عکس"
+    "video" -> "🎬 ویدیو"
+    "voice" -> "🎤 پیام صوتی"
+    "music" -> "🎵 موسیقی"
+    "document" -> "📄 فایل"
+    "location" -> "📍 موقعیت مکانی"
+    "poll" -> "📊 نظرسنجی"
+    else -> "پیام"
+  }
+}
+
+private val monthNames =
+  listOf(
+    "ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن",
+    "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر",
+  )
+
+/** "2027-01-01T…" -> امروز / دیروز / ۱ ژانویهٔ ۲۰۲۷ */
+fun dateLabel(raw: String): String {
+  val date = runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() ?: return ""
+  val today = LocalDate.now()
+  return when (date) {
+    today -> "امروز"
+    today.minusDays(1) -> "دیروز"
+    else -> "${date.dayOfMonth} ${monthNames[date.monthValue - 1]} ${date.year}"
+  }
+}
+
+@Composable
+fun DateSeparator(raw: String) {
+  val label = dateLabel(raw)
+  if (label.isBlank()) return
+  Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.surfaceVariant,
+      shadowElevation = 1.dp,
+    ) {
+      Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+      )
+    }
+  }
+}
+
+/**
+ * Fullscreen image viewer: pinch zoom + pan, double-tap to zoom, close and
+ * download actions. Back press dismisses (Dialog default).
+ */
+@Composable
+fun ImageViewerDialog(
+  vm: MessengerViewModel,
+  media: JSONObject,
+  onDownload: (JSONObject) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  var scale by remember { mutableFloatStateOf(1f) }
+  var offset by remember { mutableStateOf(Offset.Zero) }
+  val state = rememberTransformableState { zoomChange, panChange, _ ->
+    scale = (scale * zoomChange).coerceIn(1f, 6f)
+    offset = if (scale > 1f) offset + panChange else Offset.Zero
+  }
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+      AsyncImage(
+        ImageRequest.Builder(context)
+          .data(vm.api.mediaUrl(media.optLong("id")))
+          .addHeader("Authorization", "Bearer " + vm.api.store.token)
+          .diskCachePolicy(CachePolicy.DISABLED)
+          .memoryCachePolicy(CachePolicy.DISABLED)
+          .build(),
+        contentDescription = media.text("name").ifBlank { "عکس" },
+        contentScale = ContentScale.Fit,
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer(
+              scaleX = scale,
+              scaleY = scale,
+              translationX = offset.x,
+              translationY = offset.y,
+            )
+            .transformable(state),
+      )
+      Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FilledIconButton(
+          onClick = onDismiss,
+          colors =
+            IconButtonDefaults.filledIconButtonColors(
+              containerColor = Color.White.copy(alpha = 0.16f),
+              contentColor = Color.White,
+            ),
+        ) {
+          Icon(painterResource(R.drawable.ic_close), contentDescription = "بستن")
+        }
+        if (media.text("name").isNotBlank())
+          Text(
+            media.text("name"),
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+          )
+        FilledIconButton(
+          onClick = { onDownload(media) },
+          colors =
+            IconButtonDefaults.filledIconButtonColors(
+              containerColor = Color.White.copy(alpha = 0.16f),
+              contentColor = Color.White,
+            ),
+        ) {
+          Icon(painterResource(R.drawable.ic_download), contentDescription = "دانلود عکس")
+        }
+      }
+    }
+  }
+}

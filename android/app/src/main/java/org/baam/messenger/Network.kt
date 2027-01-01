@@ -104,6 +104,15 @@ class SessionStore(context: Context) {
       prefs.edit().putString("server", next).apply()
     }
 
+  /** Message ids the user heart-reacted to (server stores the reaction;
+   *  this only remembers which ones are ours so the heart can toggle). */
+  var liked: Set<Long>
+    get() =
+      prefs.getStringSet("liked", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    set(v) {
+      prefs.edit().putStringSet("liked", v.map { it.toString() }.toSet()).apply()
+    }
+
   var lastNotification: Long
     get() = prefs.getLong("lastNotification", 0)
     set(v) {

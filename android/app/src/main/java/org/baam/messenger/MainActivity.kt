@@ -2,6 +2,7 @@ package org.baam.messenger
 
 import android.Manifest
 import android.os.Build
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -9,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -46,17 +49,27 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContent {
-      BaamTheme {
+      val prefs = remember { getSharedPreferences("ui", Context.MODE_PRIVATE) }
+      var themeMode by remember { mutableStateOf(prefs.getString("theme", "system") ?: "system") }
+      BaamTheme(themeMode) {
         val vm: MessengerViewModel = viewModel()
-        Root(vm)
+        Root(vm, themeMode) { mode ->
+          themeMode = mode
+          prefs.edit().putString("theme", mode).apply()
+        }
       }
     }
   }
 }
 
 @Composable
-fun BaamTheme(content: @Composable () -> Unit) {
-  val dark = isSystemInDarkTheme()
+fun BaamTheme(themeMode: String = "system", content: @Composable () -> Unit) {
+  val dark =
+    when (themeMode) {
+      "dark" -> true
+      "light" -> false
+      else -> isSystemInDarkTheme()
+    }
   val family = FontFamily(Font(R.font.vazirmatn_regular))
   val base = Typography()
   val typography =
@@ -94,6 +107,8 @@ fun BaamTheme(content: @Composable () -> Unit) {
         onSurfaceVariant = Color(0xFFB8B8B8),
         outline = Color(0xFF4A4A4A),
         outlineVariant = Color(0xFF333333),
+        error = Color(0xFFF2B8B5),
+        onError = Color(0xFF601410),
       )
     else
       lightColorScheme(
@@ -111,6 +126,8 @@ fun BaamTheme(content: @Composable () -> Unit) {
         onSurfaceVariant = Color(0xFF6B6B6B),
         outline = Color(0xFFC9C9C9),
         outlineVariant = Color(0xFFE4E4E4),
+        error = Color(0xFFB3261E),
+        onError = Color.White,
       )
   CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     MaterialTheme(colorScheme = colors, typography = typography, content = content)
@@ -118,12 +135,12 @@ fun BaamTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun Root(vm: MessengerViewModel) {
+fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String) -> Unit = {}) {
   val snackbar = remember { SnackbarHostState() }
   var admin by remember { mutableStateOf(false) }
   var info by remember { mutableStateOf(false) }
-  LaunchedEffect(vm.error) {
-    if (vm.error.isNotEmpty()) {
+  LaunchedEffect(vm.error, vm.me) {
+    if (vm.error.isNotEmpty() && vm.me != null) {
       val e = vm.error
       vm.error = ""
       snackbar.showSnackbar(e)
@@ -134,9 +151,13 @@ fun Root(vm: MessengerViewModel) {
     if (vm.me != null && Build.VERSION.SDK_INT >= 33)
       permission.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
+  // Like CCloud Android: the window fits system bars (no edge-to-edge), so
+  // Scaffold must not add system-bar insets again — that double inset was
+  // the empty grey strip under the bottom navigation bar.
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
     containerColor = MaterialTheme.colorScheme.background,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
       if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = SignalBlue)
@@ -149,7 +170,7 @@ fun Root(vm: MessengerViewModel) {
           key(selected.optLong("id")) {
             ChatScreen(vm, onBack = { vm.selected = null }, onInfo = { info = true })
           }
-        else -> HomeScreen(vm, onAdmin = { admin = true })
+        else -> HomeScreen(vm, onAdmin = { admin = true }, themeMode = themeMode, onTheme = onTheme)
       }
     }
   }
@@ -170,6 +191,46 @@ fun AuthScreen(vm: MessengerViewModel) {
   var name by remember { mutableStateOf("") }
   var username by remember { mutableStateOf("") }
   var server by remember { mutableStateOf(vm.api.store.server) }
+  var submitted by remember { mutableStateOf(false) }
+  val serverError =
+    when {
+      server.isBlank() -> "آدرس سرور را وارد کنید"
+      else -> {
+        val parsed = android.net.Uri.parse(server.trim())
+        if (
+          parsed.scheme == "https" &&
+            !parsed.host.isNullOrEmpty() &&
+            parsed.userInfo == null &&
+            parsed.query == null &&
+            parsed.fragment == null &&
+            parsed.path.orEmpty().trim('/').isEmpty()
+        )
+          null
+        else "آدرس باید HTTPS و بدون مسیر باشد؛ مثل https://app.ccloudtvapp.com"
+      }
+    }
+  val emailError =
+    when {
+      email.isBlank() -> "ایمیل را وارد کنید"
+      !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(email.trim()) -> "ایمیل معتبر نیست"
+      else -> null
+    }
+  val passwordError =
+    when {
+      password.isEmpty() -> "رمز عبور را وارد کنید"
+      password.length < 10 -> "رمز عبور باید حداقل ۱۰ کاراکتر باشد"
+      else -> null
+    }
+  val nameError = if (name.trim().length < 2) "نام نمایشی را وارد کنید" else null
+  val usernameError =
+    when {
+      username.isBlank() -> "آیدی را وارد کنید"
+      !Regex("^[a-z][a-z0-9_]{2,31}$").matches(username.trim()) ->
+        "آیدی باید انگلیسی باشد؛ با حرف شروع شود و حداقل ۳ کاراکتر داشته باشد"
+      else -> null
+    }
+  fun shown(error: String?, value: String) =
+    if (submitted || value.isNotEmpty()) error else null
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -193,37 +254,90 @@ fun AuthScreen(vm: MessengerViewModel) {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(20.dp))
-    Field(server, { server = it }, "آدرس سرور HTTPS")
-    Field(email, { email = it }, "ایمیل")
+    Field(
+      server,
+      { server = it },
+      "آدرس سرور HTTPS",
+      error = shown(serverError, server),
+      keyboardType = KeyboardType.Uri,
+    )
+    Field(
+      email,
+      { email = it },
+      "ایمیل",
+      error = shown(emailError, email),
+      keyboardType = KeyboardType.Email,
+    )
     OutlinedTextField(
       password,
       { password = it },
       label = { Text("رمز عبور؛ حداقل ۱۰ کاراکتر") },
       visualTransformation = PasswordVisualTransformation(),
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+      isError = shown(passwordError, password) != null,
+      supportingText =
+        shown(passwordError, password)?.let { e ->
+          { Text(e, color = MaterialTheme.colorScheme.error) }
+        },
       modifier = Modifier.fillMaxWidth(),
       shape = RoundedCornerShape(16.dp),
       singleLine = true,
     )
     if (register) {
-      Field(name, { name = it }, "نام یا لقب")
-      Field(username, { username = it }, "آیدی انگلیسی؛ حداقل ۳ کاراکتر")
+      Field(name, { name = it }, "نام یا لقب", error = shown(nameError, name))
+      Field(
+        username,
+        { username = it },
+        "آیدی انگلیسی؛ حداقل ۳ کاراکتر",
+        error = shown(usernameError, username),
+      )
     }
+    if (vm.error.isNotEmpty())
+      Surface(
+        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          vm.error,
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+      }
     Button(
       onClick = {
-        runCatching { vm.api.store.server = server }
-          .onFailure { vm.error = it.message ?: "آدرس نادرست" }
-          .onSuccess { vm.login(email, password, name, username, register) }
+        submitted = true
+        vm.error = ""
+        val invalid =
+          serverError != null ||
+            emailError != null ||
+            passwordError != null ||
+            (register && (nameError != null || usernameError != null))
+        if (!invalid)
+          runCatching { vm.api.store.server = server }
+            .onFailure { vm.error = it.message ?: "آدرس نادرست است" }
+            .onSuccess {
+              vm.login(email.trim(), password, name.trim(), username.trim(), register)
+            }
       },
       enabled = !vm.busy,
       modifier = Modifier.fillMaxWidth().height(54.dp),
       shape = RoundedCornerShape(28.dp),
-      colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
+      colors = signalButtonColors(),
     ) {
-      Text(if (register) "ساخت حساب" else "ورود", fontSize = 17.sp)
+      Text(if (register) "ساخت حساب" else "ورود", fontSize = 17.sp, color = Color.White)
     }
-    TextButton(onClick = { register = !register }) {
+    TextButton(
+      onClick = {
+        register = !register
+        submitted = false
+        vm.error = ""
+      }
+    ) {
       Text(if (register) "حساب دارم؛ ورود" else "حساب جدید می‌سازم")
     }
+    Spacer(Modifier.height(32.dp))
   }
 }
 
@@ -234,18 +348,24 @@ fun Field(
   label: String,
   modifier: Modifier = Modifier,
   singleLine: Boolean = true,
+  error: String? = null,
+  keyboardType: KeyboardType = KeyboardType.Text,
 ) {
   OutlinedTextField(
     value,
     onValue,
     label = { Text(label) },
     singleLine = singleLine,
+    isError = error != null,
+    supportingText =
+      error?.let { e -> { Text(e, color = MaterialTheme.colorScheme.error) } },
+    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
     modifier = modifier.fillMaxWidth(),
     shape = RoundedCornerShape(16.dp),
   )
 }
 
-/** Signal-style top bar: back icon, optional avatar + title/subtitle, actions. */
+/** Modern glassy top bar: soft surface, avatar + online dot, round actions. */
 @Composable
 fun Header(
   title: String,
@@ -257,23 +377,37 @@ fun Header(
   onTitleClick: (() -> Unit)? = null,
   actions: @Composable RowScope.() -> Unit = {},
 ) {
-  Surface(color = MaterialTheme.colorScheme.background, shadowElevation = 1.dp) {
+  val online = subtitle == "متصل" || subtitle.startsWith("در حال نوشتن")
+  Surface(
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+    shadowElevation = 3.dp,
+    tonalElevation = 2.dp,
+  ) {
     Row(
-      Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+      Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      if (onBack != null)
-        IconButton(onClick = onBack) {
-          Icon(painterResource(R.drawable.ic_back), contentDescription = "بازگشت")
-        }
+      if (onBack != null) RoundIconButton(R.drawable.ic_back, "بازگشت", onBack)
       if (vm != null && avatarName != null) {
-        Avatar(vm, avatarName, avatarId, 42)
-        Spacer(Modifier.width(10.dp))
+        Box {
+          Avatar(vm, avatarName, avatarId, 44)
+          if (online)
+            Box(
+              Modifier.size(13.dp)
+                .align(Alignment.BottomEnd)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF2EAB66))
+            )
+        }
       }
       Column(
         Modifier.weight(1f)
           .then(if (onTitleClick != null) Modifier.clickable { onTitleClick() } else Modifier)
-          .padding(start = if (onBack == null && avatarName == null) 12.dp else 0.dp)
+          .padding(start = if (onBack == null && avatarName == null) 8.dp else 4.dp)
       ) {
         Text(
           title,
@@ -285,7 +419,8 @@ fun Header(
           Text(
             subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+              if (online) Color(0xFF2EAB66) else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -451,17 +586,22 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
 }
 
 @Composable
-fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
+fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = "system", onTheme: (String) -> Unit = {}) {
   var tab by remember { mutableIntStateOf(0) }
   var create by remember { mutableStateOf(false) }
   var search by remember { mutableStateOf("") }
+  var declineInvite by remember { mutableStateOf<JSONObject?>(null) }
   LaunchedEffect(Unit) { runCatching { vm.loadStories() } }
   Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-      Header("بام", subtitle = if (vm.connected) "متصل" else "در حال اتصال…") {
-        IconButton(onClick = { create = true }) {
-          Icon(painterResource(R.drawable.ic_edit), contentDescription = "گفتگوی تازه")
-        }
+      Header(
+        "بام",
+        subtitle = if (vm.connected) "متصل" else "در حال اتصال…",
+        vm = vm,
+        avatarName = vm.me?.optJSONObject("user")?.text("name").orEmpty(),
+        avatarId = vm.me?.optJSONObject("user")?.optLong("avatar_id") ?: 0,
+      ) {
+        RoundIconButton(R.drawable.ic_edit, "گفتگوی تازه") { create = true }
       }
       Box(Modifier.weight(1f)) {
         when (tab) {
@@ -555,12 +695,12 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
                           Button(
                             onClick = { vm.answer(inv, true) },
                             shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
+                            colors = signalButtonColors(),
                           ) {
                             Text("پذیرش")
                           }
                           Spacer(Modifier.width(8.dp))
-                          TextButton(onClick = { vm.answer(inv, false) }) { Text("رد دعوت") }
+                          TextButton(onClick = { declineInvite = inv }) { Text("رد دعوت") }
                         }
                       }
                     }
@@ -623,10 +763,16 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
             }
           }
           3 -> ContactsScreen(vm)
-          4 -> ProfileScreen(vm, onAdmin)
+          4 -> ProfileScreen(vm, onAdmin, themeMode, onTheme)
         }
       }
-      NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+      // Flush at the screen bottom (CCloud pattern): no extra system-bar
+      // inset inside the bar, since the window already fits system bars.
+      NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        tonalElevation = 3.dp,
+      ) {
         val tabs =
           listOf(
             "گفتگوها" to R.drawable.ic_chat,
@@ -657,10 +803,20 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
         containerColor = SignalBlue,
         contentColor = Color.White,
         shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 96.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 92.dp),
       ) {
         Icon(painterResource(R.drawable.ic_edit), contentDescription = "گفتگوی تازه")
       }
+  }
+  declineInvite?.let { inv ->
+    ConfirmDialog(
+      title = "رد دعوت؟",
+      text = "دعوت به این گفتگو رد می‌شود.",
+      confirmLabel = "رد دعوت",
+      onDismiss = { declineInvite = null },
+    ) {
+      vm.answer(inv, false)
+    }
   }
   if (create) CreateChatDialog(vm, onDismiss = { create = false })
 }
@@ -680,7 +836,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           listOf("direct" to "خصوصی", "group" to "گروه", "channel" to "کانال").forEach { (k, n) ->
-            FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(n) })
+            FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(n) }, colors = signalChipColors())
           }
         }
         if (kind == "direct") Field(identity, { identity = it }, "ایمیل یا آیدی کاربر")
@@ -688,7 +844,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
           Field(title, { title = it }, "عنوان")
           Field(slug, { slug = it }, "آیدی انگلیسی")
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(public, { public = it })
+            Checkbox(public, { public = it }, colors = signalCheckboxColors())
             Text("عمومی")
           }
         }
@@ -701,7 +857,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
           onDismiss()
         },
         shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
+        colors = signalButtonColors(),
       ) {
         Text("ایجاد")
       }
@@ -713,6 +869,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
 @Composable
 fun ContactsScreen(vm: MessengerViewModel) {
   var identity by remember { mutableStateOf("") }
+  var deleteTarget by remember { mutableStateOf<JSONObject?>(null) }
   LaunchedEffect(Unit) { vm.loadContacts() }
   Column(Modifier.padding(horizontal = 16.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -723,7 +880,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
           vm.addContact(identity)
           identity = ""
         },
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = SignalBlue),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = SignalBlue, contentColor = Color.White),
       ) {
         Icon(painterResource(R.drawable.ic_add), contentDescription = "افزودن مخاطب", tint = Color.White)
       }
@@ -751,14 +908,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          IconButton(
-            onClick = {
-              vm.launch {
-                if (u.optLong("id") > 0) vm.api.call("DELETE", "/contacts/${u.optLong("id")}")
-                vm.contacts = vm.api.list("/contacts")
-              }
-            }
-          ) {
+          IconButton(onClick = { deleteTarget = u }) {
             Icon(
               painterResource(R.drawable.ic_delete),
               contentDescription = "حذف مخاطب",
@@ -774,15 +924,30 @@ fun ContactsScreen(vm: MessengerViewModel) {
       item { TextButton(onClick = { vm.loadContacts(true) }) { Text("بیشتر") } }
     }
   }
+  deleteTarget?.let { u ->
+    ConfirmDialog(
+      title = "حذف مخاطب؟",
+      text = "«${u.text("name")}» از مخاطبان تو حذف می‌شود. گفتگوهای قبلی پاک نمی‌شوند.",
+      confirmLabel = "حذف مخاطب",
+      onDismiss = { deleteTarget = null },
+    ) {
+      vm.launch {
+        if (u.optLong("id") > 0) vm.api.call("DELETE", "/contacts/${u.optLong("id")}")
+        vm.contacts = vm.api.list("/contacts")
+      }
+    }
+  }
 }
 
 @Composable
-fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
+fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = "system", onTheme: (String) -> Unit = {}) {
   val user = vm.me?.optJSONObject("user") ?: return
   var name by remember(user.text("name")) { mutableStateOf(user.text("name")) }
   var username by remember(user.text("username")) { mutableStateOf(user.text("username")) }
   var invites by
     remember(user.optBoolean("allow_invites")) { mutableStateOf(user.optBoolean("allow_invites")) }
+  var confirmLogout by remember { mutableStateOf(false) }
+  var confirmDeletePhoto by remember { mutableStateOf(false) }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
       it?.let { u -> vm.setProfileAvatar(u) }
@@ -809,22 +974,13 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
       )
       Row {
         TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("تغییر عکس") }
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call("DELETE", "/me/avatar")
-              vm.me = vm.api.json("GET", "/me")
-            }
-          }
-        ) {
-          Text("حذف عکس")
-        }
+        TextButton(onClick = { confirmDeletePhoto = true }) { Text("حذف عکس") }
       }
     }
     Field(name, { name = it }, "نام نمایشی")
     Field(username, { username = it }, "آیدی")
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Switch(invites, { invites = it })
+      Switch(invites, { invites = it }, colors = signalSwitchColors())
       Spacer(Modifier.width(10.dp))
       Text("اجازه دریافت دعوت")
     }
@@ -841,7 +997,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
       },
       modifier = Modifier.fillMaxWidth().height(52.dp),
       shape = RoundedCornerShape(26.dp),
-      colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
+      colors = signalButtonColors(),
     ) {
       Text("ذخیره تغییرات")
     }
@@ -860,12 +1016,45 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit) {
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    // Appearance, like CCloud Android: system / light / dark, persisted.
+    Text("ظاهر برنامه", style = MaterialTheme.typography.titleMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      listOf("system" to "دستگاه", "light" to "روشن", "dark" to "تیره").forEach { (mode, label) ->
+        FilterChip(
+          selected = themeMode == mode,
+          onClick = { onTheme(mode) },
+          label = { Text(label) },
+          colors = signalChipColors(),
+        )
+      }
+    }
     OutlinedButton(
-      onClick = { vm.logout() },
+      onClick = { confirmLogout = true },
       modifier = Modifier.fillMaxWidth().height(52.dp),
       shape = RoundedCornerShape(26.dp),
     ) {
       Text("خروج از حساب")
     }
   }
+  if (confirmLogout)
+    ConfirmDialog(
+      title = "خروج از حساب؟",
+      text = "از حساب خود خارج می‌شوی و برای ورود دوباره به ایمیل و رمز عبور نیاز داری.",
+      confirmLabel = "خروج",
+      onDismiss = { confirmLogout = false },
+    ) {
+      vm.logout()
+    }
+  if (confirmDeletePhoto)
+    ConfirmDialog(
+      title = "حذف عکس پروفایل؟",
+      text = "عکس پروفایل تو حذف می‌شود و حرف اول نامت نمایش داده می‌شود.",
+      confirmLabel = "حذف عکس",
+      onDismiss = { confirmDeletePhoto = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/me/avatar")
+        vm.me = vm.api.json("GET", "/me")
+      }
+    }
 }

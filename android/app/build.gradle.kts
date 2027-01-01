@@ -9,7 +9,7 @@ android {
   minSdk = 23
   targetSdk = 37
   versionCode = providers.gradleProperty("VERSION_CODE").map { it.toInt() }.getOrElse(1)
-  versionName = providers.gradleProperty("VERSION_NAME").getOrElse("0.2.0")
+  versionName = providers.gradleProperty("VERSION_NAME").getOrElse("0.2.1")
   buildConfigField("String", "DEFAULT_SERVER", quoted(providers.gradleProperty("SERVER_URL").getOrElse("https://app.ccloudtvapp.com")))
   buildConfigField("String", "FIREBASE_APP_ID", quoted(providers.gradleProperty("FIREBASE_APP_ID").getOrElse("")))
   buildConfigField("String", "FIREBASE_API_KEY", quoted(providers.gradleProperty("FIREBASE_API_KEY").getOrElse("")))

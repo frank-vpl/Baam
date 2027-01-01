@@ -24,6 +24,7 @@ fun StoriesScreen(vm: MessengerViewModel) {
   var audience by remember { mutableStateOf("public") }
   var caption by remember { mutableStateOf("") }
   var download by remember { mutableStateOf<JSONObject?>(null) }
+  var deleteStory by remember { mutableStateOf<JSONObject?>(null) }
   val downloader =
     rememberLauncherForActivityResult(
       ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -51,8 +52,8 @@ fun StoriesScreen(vm: MessengerViewModel) {
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     Field(caption, { caption = it }, "کپشن استوری")
     Row(verticalAlignment = Alignment.CenterVertically) {
-      FilterChip(audience == "public", { audience = "public" }, label = { Text("عمومی") })
-      FilterChip(audience == "contacts", { audience = "contacts" }, label = { Text("مخاطبان من") })
+      FilterChip(audience == "public", { audience = "public" }, label = { Text("عمومی") }, colors = signalChipColors())
+      FilterChip(audience == "contacts", { audience = "contacts" }, label = { Text("مخاطبان من") }, colors = signalChipColors())
       TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }, enabled = !vm.busy) {
         Text("استوری تازه")
       }
@@ -117,20 +118,24 @@ fun StoriesScreen(vm: MessengerViewModel) {
               style = MaterialTheme.typography.labelSmall,
             )
             if (story.optLong("user_id") == vm.userId)
-              TextButton(
-                onClick = {
-                  vm.launch {
-                    vm.api.call("DELETE", "/stories/${story.optLong("id")}")
-                    vm.storyList = vm.api.list("/stories")
-                  }
-                }
-              ) {
-                Text("حذف استوری")
-              }
+              TextButton(onClick = { deleteStory = story }) { Text("حذف استوری") }
           }
         }
       }
       item { TextButton(onClick = { vm.loadStories(true) }) { Text("استوری‌های بیشتر") } }
+    }
+  }
+  deleteStory?.let { story ->
+    ConfirmDialog(
+      title = "حذف استوری؟",
+      text = "استوری تو برای همه حذف می‌شود و قابل بازگشت نیست.",
+      confirmLabel = "حذف استوری",
+      onDismiss = { deleteStory = null },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/stories/${story.optLong("id")}")
+        vm.storyList = vm.api.list("/stories")
+      }
     }
   }
 }
@@ -146,6 +151,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var selectedMember by remember { mutableStateOf<JSONObject?>(null) }
   var identity by remember { mutableStateOf("") }
   var deleteConfirm by remember { mutableStateOf(false) }
+  var leaveConfirm by remember { mutableStateOf(false) }
+  var deletePhotoConfirm by remember { mutableStateOf(false) }
   var muted by remember { mutableStateOf(false) }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -178,8 +185,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           Field(title, { title = it }, "عنوان")
           Field(slug, { slug = it }, "آیدی عمومی")
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(public, { public = it })
-            Text("عمومی و قابل جستجو")
+            Switch(public, { public = it }, colors = signalSwitchColors())
+            Text("عمومی و قابل‌جستجو")
           }
           Button(
             onClick = {
@@ -201,15 +208,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           }
           Row {
             TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("تغییر عکس") }
-            TextButton(
-              onClick = {
-                vm.launch {
-                  vm.selected = vm.api.json("PATCH", "/conversations/$cid", obj("avatar_id" to 0))
-                }
-              }
-            ) {
-              Text("حذف عکس")
-            }
+            TextButton(onClick = { deletePhotoConfirm = true }) { Text("حذف عکس") }
           }
         }
         item {
@@ -236,6 +235,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 muted = v
               }
             },
+            colors = signalSwitchColors(),
           )
           Text("بی‌صدا کردن اعلان این گفتگو")
         }
@@ -267,17 +267,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       }
       if (c.text("kind") != "direct")
         item {
-          OutlinedButton(
-            onClick = {
-              vm.launch {
-                vm.api.call("DELETE", "/conversations/$cid/members/${vm.userId}")
-                vm.selected = null
-                vm.refreshLists()
-              }
-            }
-          ) {
-            Text("خروج از گفتگو")
-          }
+          OutlinedButton(onClick = { leaveConfirm = true }) { Text("خروج از گفتگو") }
           if (c.optLong("owner_id") == vm.userId)
             TextButton(onClick = { deleteConfirm = true }) { Text("حذف گروه یا کانال") }
         }
@@ -296,26 +286,42 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
     )
   }
   if (deleteConfirm)
-    AlertDialog(
-      onDismissRequest = { deleteConfirm = false },
-      title = { Text("حذف کامل گفتگو؟") },
-      text = { Text("پیام‌ها و عضویت‌ها حذف می‌شوند. این کار قابل بازگشت نیست.") },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call("DELETE", "/conversations/$cid")
-              vm.selected = null
-              vm.refreshLists()
-            }
-            deleteConfirm = false
-          }
-        ) {
-          Text("حذف کامل")
-        }
-      },
-      dismissButton = { TextButton(onClick = { deleteConfirm = false }) { Text("انصراف") } },
-    )
+    ConfirmDialog(
+      title = "حذف کامل گفتگو؟",
+      text = "پیام‌ها و عضویت‌ها حذف می‌شوند. این کار قابل بازگشت نیست.",
+      confirmLabel = "حذف کامل",
+      onDismiss = { deleteConfirm = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/conversations/$cid")
+        vm.selected = null
+        vm.refreshLists()
+      }
+    }
+  if (leaveConfirm)
+    ConfirmDialog(
+      title = "خروج از گفتگو؟",
+      text = "از این گروه یا کانال خارج می‌شوی و دیگر پیام‌های تازه را نمی‌بینی.",
+      confirmLabel = "خروج از گفتگو",
+      onDismiss = { leaveConfirm = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/conversations/$cid/members/${vm.userId}")
+        vm.selected = null
+        vm.refreshLists()
+      }
+    }
+  if (deletePhotoConfirm)
+    ConfirmDialog(
+      title = "حذف عکس گفتگو؟",
+      text = "عکس این گروه یا کانال حذف می‌شود.",
+      confirmLabel = "حذف عکس",
+      onDismiss = { deletePhotoConfirm = false },
+    ) {
+      vm.launch {
+        vm.selected = vm.api.json("PATCH", "/conversations/$cid", obj("avatar_id" to 0))
+      }
+    }
 }
 
 @Composable
@@ -334,6 +340,7 @@ fun MemberDialog(
   var state by remember {
     mutableStateOf(rights.keys().asSequence().filter { rights.optBoolean(it) }.toSet())
   }
+  var confirm by remember { mutableStateOf<String?>(null) }
   val names =
     listOf(
       "post" to "ارسال در کانال",
@@ -352,72 +359,90 @@ fun MemberDialog(
       Column {
         names.forEach { (key, label) ->
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(state.contains(key), { v -> state = if (v) state + key else state - key })
+            Checkbox(state.contains(key), { v -> state = if (v) state + key else state - key }, colors = signalCheckboxColors())
             Text(label)
           }
         }
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call(
-                "DELETE",
-                "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
-              )
-              onChanged()
-            }
-          }
-        ) {
-          Text("حذف از گفتگو")
-        }
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call("PUT", "/blocks/${user.optLong("id")}")
-              onChanged()
-            }
-          }
-        ) {
-          Text("مسدود کردن کاربر برای من")
-        }
+        TextButton(onClick = { confirm = "remove" }) { Text("حذف از گفتگو") }
+        TextButton(onClick = { confirm = "block" }) { Text("مسدود کردن کاربر برای من") }
         if (c.optLong("owner_id") == vm.userId)
-          TextButton(
-            onClick = {
-              vm.launch {
-                vm.api.call(
-                  "POST",
-                  "/conversations/${c.optLong("id")}/transfer",
-                  obj("user_id" to user.optLong("id")),
-                )
-                vm.selected =
-                  vm.api
-                    .json("GET", "/conversations/${c.optLong("id")}")
-                    .optJSONObject("conversation") ?: JSONObject()
-                onChanged()
-              }
-            }
-          ) {
+          TextButton(onClick = { confirm = "transfer" }) {
             Text("انتقال مالکیت به این کاربر")
           }
       }
     },
     confirmButton = {
-      TextButton(
-        onClick = {
-          vm.launch {
-            val p = JSONObject()
-            state.forEach { p.put(it, true) }
-            vm.api.call(
-              "PATCH",
-              "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
-              obj("permissions" to p),
-            )
-            onChanged()
-          }
-        }
-      ) {
-        Text("ذخیره دسترسی‌ها")
-      }
+      TextButton(onClick = { confirm = "permissions" }) { Text("ذخیره دسترسی‌ها") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
   )
+  when (confirm) {
+    "remove" ->
+      ConfirmDialog(
+        title = "حذف عضو؟",
+        text = "«${user.text("name")}» از این گفتگو حذف می‌شود.",
+        confirmLabel = "حذف عضو",
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
+          vm.api.call(
+            "DELETE",
+            "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
+          )
+          onChanged()
+        }
+      }
+    "block" ->
+      ConfirmDialog(
+        title = "مسدود کردن کاربر؟",
+        text = "«${user.text("name")}» برای تو مسدود می‌شود و دیگر نمی‌تواند به تو پیام بدهد.",
+        confirmLabel = "مسدود کردن",
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
+          vm.api.call("PUT", "/blocks/${user.optLong("id")}")
+          onChanged()
+        }
+      }
+    "transfer" ->
+      ConfirmDialog(
+        title = "انتقال مالکیت؟",
+        text =
+          "مالکیت این گفتگو به «${user.text("name")}» منتقل می‌شود و تو دیگر مالک نخواهی بود. این کار به‌سادگی قابل بازگشت نیست.",
+        confirmLabel = "انتقال مالکیت",
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
+          vm.api.call(
+            "POST",
+            "/conversations/${c.optLong("id")}/transfer",
+            obj("user_id" to user.optLong("id")),
+          )
+          vm.selected =
+            vm.api
+              .json("GET", "/conversations/${c.optLong("id")}")
+              .optJSONObject("conversation") ?: JSONObject()
+          onChanged()
+        }
+      }
+    "permissions" ->
+      ConfirmDialog(
+        title = "ذخیره دسترسی‌ها؟",
+        text = "دسترسی‌های «${user.text("name")}» در این گفتگو تغییر می‌کند.",
+        confirmLabel = "ذخیره دسترسی‌ها",
+        danger = false,
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
+          val p = JSONObject()
+          state.forEach { p.put(it, true) }
+          vm.api.call(
+            "PATCH",
+            "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
+            obj("permissions" to p),
+          )
+          onChanged()
+        }
+      }
+  }
 }

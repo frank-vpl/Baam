@@ -33,7 +33,7 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
     Header("پنل مدیریت", onBack)
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
       sections.forEachIndexed { i, p ->
-        FilterChip(tab == i, { tab = i }, label = { Text(p.second) })
+        FilterChip(tab == i, { tab = i }, label = { Text(p.second) }, colors = signalChipColors())
       }
     }
     Box(Modifier.weight(1f)) {
@@ -104,7 +104,7 @@ fun BadgePicker(value: String, onValue: (String) -> Unit) {
   Row(Modifier.horizontalScroll(rememberScrollState())) {
     listOf("" to "بدون تیک", "blue" to "آبی", "yellow" to "زرد", "pink" to "صورتی", "red" to "قرمز")
       .forEach { (key, title) ->
-        FilterChip(value == key, { onValue(key) }, label = { Text(title) })
+        FilterChip(value == key, { onValue(key) }, label = { Text(title) }, colors = signalChipColors())
       }
   }
 }
@@ -124,6 +124,7 @@ fun UserDialog(
   var badge by remember { mutableStateOf(user.text("badge")) }
   var banned by remember { mutableStateOf(user.optBoolean("banned")) }
   var delete by remember { mutableStateOf(false) }
+  var confirmSave by remember { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("کاربر #${user.optLong("id")}") },
@@ -145,16 +146,28 @@ fun UserDialog(
         )
         BadgePicker(badge) { badge = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Switch(banned, { banned = it })
+          Switch(banned, { banned = it }, colors = signalSwitchColors())
           Text("بن حساب")
         }
         TextButton(onClick = { delete = true }) { Text("حذف حساب") }
       }
     },
     confirmButton = {
-      TextButton(
-        onClick = {
-          vm.launch {
+      TextButton(onClick = { confirmSave = true }) { Text("ذخیره") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
+  if (confirmSave)
+    ConfirmDialog(
+      title = "ذخیره تغییرات کاربر؟",
+      text =
+        "اطلاعات، نقش و وضعیت بن «${user.text("username")}» تغییر می‌کند." +
+          if (banned && !user.optBoolean("banned")) " این حساب مسدود می‌شود." else "",
+      confirmLabel = "ذخیره تغییرات",
+      danger = banned && !user.optBoolean("banned"),
+      onDismiss = { confirmSave = false },
+    ) {
+      vm.launch {
             val r = role.toLongOrNull() ?: error("شماره نقش معتبر نیست")
             val body =
               obj(
@@ -168,36 +181,20 @@ fun UserDialog(
             if (password.isNotBlank()) body.put("password", password)
             vm.api.call("PATCH", "/admin/users/${user.optLong("id")}", body)
             onSaved()
-          }
-        }
-      ) {
-        Text("ذخیره")
       }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
-  )
+    }
   if (delete)
-    AlertDialog(
-      onDismissRequest = { delete = false },
-      title = { Text("حذف حساب ${user.text("username")}؟") },
-      text = {
-        Text("حساب و نشست‌ها حذف می‌شوند. مالکیت گروه‌ها و کانال‌ها باید قبلاً منتقل شود.")
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call("DELETE", "/admin/users/${user.optLong("id")}")
-              onSaved()
-            }
-            delete = false
-          }
-        ) {
-          Text("حذف")
-        }
-      },
-      dismissButton = { TextButton(onClick = { delete = false }) { Text("انصراف") } },
-    )
+    ConfirmDialog(
+      title = "حذف حساب ${user.text("username")}؟",
+      text = "حساب و نشست‌ها حذف می‌شوند. مالکیت گروه‌ها و کانال‌ها باید قبلاً منتقل شود.",
+      confirmLabel = "حذف حساب",
+      onDismiss = { delete = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/admin/users/${user.optLong("id")}")
+        onSaved()
+      }
+    }
 }
 
 @Composable
@@ -222,7 +219,8 @@ fun AdminRoles(vm: MessengerViewModel) {
   LaunchedEffect(Unit) { load() }
   Column(Modifier.padding(16.dp)) {
     Button(
-      onClick = { selected = obj("id" to 0, "name" to "", "permissions" to "{}", "limits" to "{}") }
+      onClick = { selected = obj("id" to 0, "name" to "", "permissions" to "{}", "limits" to "{}") },
+      colors = signalButtonColors(),
     ) {
       Text("نقش تازه")
     }
@@ -286,6 +284,7 @@ fun RoleDialog(
   var selected by remember { mutableStateOf(options.filter { original.optBoolean(it) }.toSet()) }
   var name by remember { mutableStateOf(role.text("name")) }
   var limits by remember { mutableStateOf(JSONObject(role.text("limits"))) }
+  var confirm by remember { mutableStateOf<String?>(null) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("نقش #${role.optLong("id")}") },
@@ -297,6 +296,7 @@ fun RoleDialog(
             Checkbox(
               selected.contains(k),
               { v -> selected = if (v) selected + k else selected - k },
+              colors = signalCheckboxColors(),
             )
             Text(permissionLabel(k))
           }
@@ -317,22 +317,24 @@ fun RoleDialog(
             )
           }
         if (role.optLong("id") > 2)
-          TextButton(
-            onClick = {
-              vm.launch {
-                vm.api.call("DELETE", "/admin/roles/${role.optLong("id")}")
-                onSaved()
-              }
-            }
-          ) {
-            Text("حذف نقش بدون کاربر")
-          }
+          TextButton(onClick = { confirm = "delete" }) { Text("حذف نقش بدون کاربر") }
       }
     },
     confirmButton = {
-      TextButton(
-        onClick = {
-          vm.launch {
+      TextButton(onClick = { confirm = "save" }) { Text("ذخیره نقش") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+  )
+  when (confirm) {
+    "save" ->
+      ConfirmDialog(
+        title = "ذخیره نقش؟",
+        text = "دسترسی‌ها و محدودیت‌های نقش «$name» برای همهٔ کاربران این نقش تغییر می‌کند.",
+        confirmLabel = "ذخیره نقش",
+        danger = false,
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
             val p = JSONObject()
             selected.forEach { p.put(it, true) }
             val l = JSONObject()
@@ -346,19 +348,27 @@ fun RoleDialog(
               obj("name" to name, "permissions" to p, "limits" to l),
             )
             onSaved()
-          }
         }
-      ) {
-        Text("ذخیره نقش")
       }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
-  )
+    "delete" ->
+      ConfirmDialog(
+        title = "حذف نقش؟",
+        text = "نقش «${role.text("name")}» حذف می‌شود. این کار قابل بازگشت نیست.",
+        confirmLabel = "حذف نقش",
+        onDismiss = { confirm = null },
+      ) {
+        vm.launch {
+          vm.api.call("DELETE", "/admin/roles/${role.optLong("id")}")
+          onSaved()
+        }
+      }
+  }
 }
 
 @Composable
 fun AdminSettings(vm: MessengerViewModel) {
   var data by remember { mutableStateOf<JSONObject?>(null) }
+  var confirmSave by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) { vm.launch { data = vm.api.json("GET", "/admin/settings") } }
   val d = data ?: return
   Column(
@@ -393,9 +403,19 @@ fun AdminSettings(vm: MessengerViewModel) {
     ModePicker(d.text("retention_mode")) { s ->
       data = JSONObject(d.toString()).put("retention_mode", s)
     }
-    Button(
-      onClick = {
-        vm.launch {
+    Button(onClick = { confirmSave = true }, colors = signalButtonColors()) {
+      Text("ذخیره تنظیمات")
+    }
+  }
+  if (confirmSave)
+    ConfirmDialog(
+      title = "ذخیره محدودیت‌ها؟",
+      text = "سقف‌های عمومی و سیاست پاک‌سازی برای همهٔ کاربران تغییر می‌کند.",
+      confirmLabel = "ذخیره تنظیمات",
+      danger = false,
+      onDismiss = { confirmSave = false },
+    ) {
+      vm.launch {
           val result = JSONObject(d.toString())
           listOf("text", "caption", "retention_days").forEach { k ->
             result.put(k, d.text(k).toLongOrNull() ?: error("عدد نامعتبر"))
@@ -405,12 +425,8 @@ fun AdminSettings(vm: MessengerViewModel) {
               .put(k, (d.optJSONObject("upload") ?: JSONObject()).text(k).toLongOrNull() ?: error("حجم نامعتبر"))
           }
           data = vm.api.json("PUT", "/admin/settings", result)
-        }
       }
-    ) {
-      Text("ذخیره تنظیمات")
     }
-  }
 }
 
 @Composable
@@ -418,7 +434,7 @@ fun ModePicker(mode: String, onChange: (String) -> Unit) {
   Row(Modifier.horizontalScroll(rememberScrollState())) {
     listOf("messages" to "فقط پیام", "files" to "فقط فایل", "both" to "پیام و فایل").forEach {
       (key, title) ->
-      FilterChip(mode == key, { onChange(key) }, label = { Text(title) })
+      FilterChip(mode == key, { onChange(key) }, label = { Text(title) }, colors = signalChipColors())
     }
   }
 }
@@ -434,6 +450,7 @@ fun AdminRetention(vm: MessengerViewModel) {
     ModePicker(mode) { mode = it }
     Text("عکس فعال کاربران، گروه‌ها و کانال‌ها از پاک‌سازی پیام‌ها مستثناست.")
     Button(
+      colors = signalButtonColors(),
       onClick = {
         vm.launch {
           preview =
@@ -453,38 +470,29 @@ fun AdminRetention(vm: MessengerViewModel) {
     }
   }
   preview?.let { p ->
-    AlertDialog(
-      onDismissRequest = { preview = null },
-      title = { Text("تأیید پاک‌سازی") },
-      text = {
-        Text(
-          "${p.optLong("messages")} پیام و ${p.optLong("files")} فایل در پیش‌نمایش. این عملیات قابل بازگشت نیست."
+    ConfirmDialog(
+      title = "تأیید پاک‌سازی",
+      text =
+        "${p.optLong("messages")} پیام و ${p.optLong("files")} فایل در پیش‌نمایش. این عملیات قابل بازگشت نیست.",
+      confirmLabel = "اجرای حذف",
+      onDismiss = { preview = null },
+    ) {
+      vm.launch {
+        vm.api.call(
+          "POST",
+          "/admin/retention",
+          obj("days" to days.toInt(), "mode" to mode, "dry_run" to false),
         )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            vm.launch {
-              vm.api.call(
-                "POST",
-                "/admin/retention",
-                obj("days" to days.toInt(), "mode" to mode, "dry_run" to false),
-              )
-              preview = null
-            }
-          }
-        ) {
-          Text("اجرای حذف")
-        }
-      },
-      dismissButton = { TextButton(onClick = { preview = null }) { Text("انصراف") } },
-    )
+        preview = null
+      }
+    }
   }
 }
 
 @Composable
 fun AdminReports(vm: MessengerViewModel) {
   var reports by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var confirmReport by remember { mutableStateOf<JSONObject?>(null) }
   fun load(more: Boolean = false) {
     vm.launch {
       val next =
@@ -505,18 +513,7 @@ fun AdminReports(vm: MessengerViewModel) {
         Column(Modifier.padding(16.dp)) {
           Text("${r.text("target_type")} #${r.optLong("target_id")}")
           Text(r.text("reason"))
-          TextButton(
-            onClick = {
-              vm.launch {
-                vm.api.call(
-                  "PATCH",
-                  "/admin/reports/${r.optLong("id")}",
-                  obj("closed" to !r.optBoolean("closed")),
-                )
-                load()
-              }
-            }
-          ) {
+          TextButton(onClick = { confirmReport = r }) {
             Text(if (r.optBoolean("closed")) "بازکردن دوباره" else "رسیدگی شد")
           }
         }
@@ -524,10 +521,31 @@ fun AdminReports(vm: MessengerViewModel) {
     }
     item { TextButton(onClick = { load(true) }) { Text("بیشتر") } }
   }
+  confirmReport?.let { r ->
+    ConfirmDialog(
+      title = if (r.optBoolean("closed")) "باز کردن دوبارهٔ گزارش؟" else "بستن گزارش؟",
+      text =
+        if (r.optBoolean("closed")) "این گزارش دوباره در فهرست رسیدگی قرار می‌گیرد."
+        else "این گزارش رسیدگی‌شده علامت می‌خورد.",
+      confirmLabel = if (r.optBoolean("closed")) "باز کردن" else "رسیدگی شد",
+      danger = false,
+      onDismiss = { confirmReport = null },
+    ) {
+      vm.launch {
+        vm.api.call(
+          "PATCH",
+          "/admin/reports/${r.optLong("id")}",
+          obj("closed" to !r.optBoolean("closed")),
+        )
+        load()
+      }
+    }
+  }
 }
 
 @Composable
 fun AdminExplore(vm: MessengerViewModel) {
+  var confirmSave by remember { mutableStateOf(false) }
   var id by remember { mutableStateOf("") }
   var badge by remember { mutableStateOf("") }
   var show by remember { mutableStateOf(true) }
@@ -535,22 +553,28 @@ fun AdminExplore(vm: MessengerViewModel) {
     Field(id, { id = it }, "شناسه عددی گروه یا کانال")
     BadgePicker(badge) { badge = it }
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Switch(show, { show = it })
+      Switch(show, { show = it }, colors = signalSwitchColors())
       Text("نمایش در اکسپلور")
     }
-    Button(
-      onClick = {
-        vm.launch {
+    Button(onClick = { confirmSave = true }, colors = signalButtonColors()) {
+      Text("ذخیره")
+    }
+  }
+  if (confirmSave)
+    ConfirmDialog(
+      title = "ذخیره تنظیمات اکسپلور؟",
+      text = "نمایش در اکسپلور و تیک این گروه یا کانال تغییر می‌کند.",
+      confirmLabel = "ذخیره",
+      danger = false,
+      onDismiss = { confirmSave = false },
+    ) {
+      vm.launch {
           val target = id.toLongOrNull() ?: error("شناسه نامعتبر")
           vm.api.call(
             "PATCH",
             "/admin/conversations/$target",
             obj("explore" to show, "badge" to badge),
           )
-        }
       }
-    ) {
-      Text("ذخیره")
     }
-  }
 }
