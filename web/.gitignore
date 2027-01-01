@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.sites-runtime/
+.sites-checkout/
+.env
+.env.local
+

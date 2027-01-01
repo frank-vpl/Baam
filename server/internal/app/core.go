@@ -37,10 +37,11 @@ import (
 type Config struct {
 	Driver, DSN, Address, Storage, Key, FirebaseFile, FirebaseProject string
 	TrustedProxy                                                      bool
+	WebOrigins                                                        string
 }
 
 func Env() Config {
-	return Config{Driver: env("DB_DRIVER", "postgres"), DSN: os.Getenv("DB_DSN"), Address: env("LISTEN", "127.0.0.1:8080"), Storage: env("STORAGE_DIR", "./data"), Key: os.Getenv("MASTER_KEY"), FirebaseFile: os.Getenv("FIREBASE_CREDENTIALS"), FirebaseProject: os.Getenv("FIREBASE_PROJECT"), TrustedProxy: os.Getenv("TRUST_PROXY") == "true"}
+	return Config{Driver: env("DB_DRIVER", "postgres"), DSN: os.Getenv("DB_DSN"), Address: env("LISTEN", "127.0.0.1:8080"), Storage: env("STORAGE_DIR", "./data"), Key: os.Getenv("MASTER_KEY"), FirebaseFile: os.Getenv("FIREBASE_CREDENTIALS"), FirebaseProject: os.Getenv("FIREBASE_PROJECT"), TrustedProxy: os.Getenv("TRUST_PROXY") == "true", WebOrigins: os.Getenv("WEB_ORIGINS")}
 }
 func env(k, v string) string {
 	if x := os.Getenv(k); x != "" {

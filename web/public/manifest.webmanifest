@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Baam Messenger",
+  "short_name": "Baam",
+  "description": "A little closer. Your conversations, beautifully connected.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#eef5ef",
+  "theme_color": "#326A51",
+  "orientation": "any",
+  "categories": ["social", "communication"],
+  "icons": [
+    { "src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/brand/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/brand/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Chats", "url": "/?view=chats", "icons": [{ "src": "/brand/icon-192.png", "sizes": "192x192" }] },
+    { "name": "New message", "url": "/?compose=1", "icons": [{ "src": "/brand/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

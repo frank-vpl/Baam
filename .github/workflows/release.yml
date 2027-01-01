@@ -5,8 +5,37 @@ on:
       version:
         description: Version (without v)
         required: true
-        default: '0.4.4'
-      publish:
+        default: '0.4.5'
+      web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Build web dist (default API https://api.baamapp.org)
+        working-directory: web
+        env:
+          VITE_API_URL: https://api.baamapp.org
+        run: npm run build
+      - run: npm test
+        working-directory: web
+      - name: Zip final dist
+        run: |
+          set -euo pipefail
+          test -f web/dist/index.html
+          grep -rq "api.baamapp.org" web/dist/assets
+          (cd web/dist && zip -qr "../../baam-web-${{ inputs.version }}-dist.zip" .)
+          ls -la "baam-web-${{ inputs.version }}-dist.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: baam-web-${{ inputs.version }}-dist.zip
+  publish:
         description: Publish GitHub release
         type: boolean
         required: true
@@ -150,9 +179,38 @@ jobs:
         with:
           name: android-universal
           path: dist/Baam-${{ inputs.version }}-universal.apk
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Build web dist (default API https://api.baamapp.org)
+        working-directory: web
+        env:
+          VITE_API_URL: https://api.baamapp.org
+        run: npm run build
+      - run: npm test
+        working-directory: web
+      - name: Zip final dist
+        run: |
+          set -euo pipefail
+          test -f web/dist/index.html
+          grep -rq "api.baamapp.org" web/dist/assets
+          (cd web/dist && zip -qr "../../baam-web-${{ inputs.version }}-dist.zip" .)
+          ls -la "baam-web-${{ inputs.version }}-dist.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: baam-web-${{ inputs.version }}-dist.zip
   publish:
     if: inputs.publish
-    needs: [server, android]
+    needs: [server, android, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -172,19 +230,22 @@ jobs:
           ls -la
           test -f "Baam-$VERSION-universal.apk"
           test -f "baam-$VERSION-offline-linux.tar.gz"
-          sha256sum "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" > SHA256SUMS.txt
+          test -f "baam-web-$VERSION-dist.zip"
+          sha256sum "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" "baam-web-$VERSION-dist.zip" > SHA256SUMS.txt
           cat > notes.md <<EOF
           # بام $VERSION
 
-          پیام‌رسان متن‌باز فارسی و خودمیزبان: سرور Go + اپ اندروید Kotlin/Compose با رابط راست‌به‌چپ و فونت وزیرمتن.
+          پیام‌رسان متن‌باز فارسی و خودمیزبان: سرور Go + اپ اندروید Kotlin/Compose + نسخهٔ وب React/PWA با رابط راست‌به‌چپ و فونت وزیرمتن.
 
           ## تغییرات $VERSION
-          - سرور پیش‌فرض اپ به دامنهٔ جدید https://api.baamapp.org منتقل شد
-          - کاربرانی که آدرس سرور قدیمی در اپشان ذخیره شده، خودکار به سرور جدید منتقل می‌شوند و نیازی به ورود دوباره نیست
+          - نسخهٔ وب React/PWA در پوشهٔ web مخزن منتشر شد و روی https://web.baamapp.org در دسترس است (API: https://api.baamapp.org)
+          - فایل نهایی dist نسخهٔ وب به‌صورت zip در همین ریلیز قرار گرفت
+          - سازگاری WebSocket مرورگر به سرور اضافه شد (احراز هویت با subprotocol، بدون توکن در URL) و CORS همچنان * است
 
           ## دانلود
           - **Baam-$VERSION-universal.apk** — اپ اندروید یونیورسال امضاشده (همهٔ معماری‌ها)
           - **baam-$VERSION-offline-linux.tar.gz** — بک‌اند آفلاین لینوکس (amd64/arm64) با deploy و مستندات
+          - **baam-web-$VERSION-dist.zip** — خروجی نهایی dist نسخهٔ وب (آمادهٔ انتشار روی دامنهٔ خودتان)
           - **SHA256SUMS.txt** — چک‌سام فایل‌ها
 
           نصب: [راهنمای نصب](https://github.com/${{ github.repository }}/blob/main/docs/INSTALL.fa.md)
@@ -193,7 +254,7 @@ jobs:
           EOF
           if gh release view "v$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "v$VERSION" --repo "${{ github.repository }}" --clobber \
-              "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" SHA256SUMS.txt
+              "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" "baam-web-$VERSION-dist.zip" SHA256SUMS.txt
             gh release edit "v$VERSION" --repo "${{ github.repository }}" \
               --title "Baam Messenger $VERSION • by Hossein Pira" --notes-file notes.md \
               --prerelease="$PRERELEASE"
@@ -201,5 +262,5 @@ jobs:
             ARGS=(--repo "${{ github.repository }}" --title "Baam Messenger $VERSION • by Hossein Pira" --notes-file notes.md)
             if [ "$PRERELEASE" = "true" ]; then ARGS+=(--prerelease); fi
             gh release create "v$VERSION" "${ARGS[@]}" \
-              "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" SHA256SUMS.txt
+              "Baam-$VERSION-universal.apk" "baam-$VERSION-offline-linux.tar.gz" "baam-web-$VERSION-dist.zip" SHA256SUMS.txt
           fi

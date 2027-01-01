@@ -1,0 +1,9 @@
+export interface User { id: number; name: string; username: string; email?: string; avatar_id?: number; badge?: string; bio?: string; online?: boolean; role_id?: number; allow_invites?: boolean }
+export interface Media { id: number; name: string; kind: string; mime: string; size: number; local?: string }
+export interface Message { id: number; conversation_id: number; sender_id: number; client_id: string; kind: string; body: string; caption?: string; created_at: string; sender?: User; media?: Media[]; reply_id?: number; forward_id?: number; edited?: boolean; deleted?: boolean; seen_count?: number; seen_by?: User[]; views?: number; reactions?: {emoji:string;count:number;mine:boolean}[]; poll?: {question:string;options:string[];counts:number[];choice:number;closed:boolean}; status?: 'queued'|'sending'|'failed'; error?: string; pinned?: boolean }
+export interface Chat { id: number; title: string; kind: string; visibility: string; owner_id: number; slug?: string; bio?: string; badge?: string; avatar_id?: number; pinned?: boolean; unread_count?: number; member_count?: number; last_message?: Message; peer_online?: boolean; can_post?: boolean; my_permissions?: string; muted?: boolean; tone?: number }
+export interface Story { id:number; user_id:number; author:User; kind:string; caption:string; media?:Media; audience:string; created_at:string; expires_at:string; view_count?:number }
+export interface Session { server:string; token:string; user:User; role?:{name:string;permissions:string}; remember?:boolean }
+export interface Snapshot { chats:Chat[]; messages:Record<number,Message[]>; contacts:User[]; stories:Story[]; user:User; drafts:Record<number,string> }
+export interface Pending { client_id:string; chat_id:number; payload:Record<string,unknown>; optimistic:Message; failed?:boolean; error?:string }
+export interface Limits { text:number;caption:number;upload:Record<string,number> }

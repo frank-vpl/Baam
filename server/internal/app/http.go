@@ -105,7 +105,7 @@ func (a *App) Handler() http.Handler {
 		check(a.DB.Delete(&Device{}, "id = ? AND user_id = ?", r.PathValue("device"), u.ID).Error)
 		respond(w, 200, map[string]bool{"ok": true})
 	})
-	route("GET", "/socket", a.socket)
+	m.HandleFunc("GET /v1/socket", a.browserSocket())
 	route("GET", "/admin/users", a.adminUsers)
 	route("PATCH", "/admin/users/{id}", a.adminUser)
 	route("DELETE", "/admin/users/{id}", a.adminDeleteUser)

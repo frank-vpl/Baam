@@ -76,7 +76,7 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User) {
 	if n >= 8 {
 		fail(429, "too many connections for this user")
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled, Subprotocols: []string{"baam"}, OriginPatterns: a.webSocketOriginPatterns()})
 	if err != nil {
 		return
 	}
