@@ -9,6 +9,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
@@ -22,7 +27,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -173,6 +180,7 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
       AudioMiniPlayer()
       val selected = vm.selected
       when {
+        vm.booting && vm.me == null -> BootLoadingScreen()
         vm.me == null -> AuthScreen(vm)
         admin -> AdminScreen(vm, onBack = { admin = false })
         info && selected != null -> ChatInfoScreen(vm, onBack = { info = false })
@@ -189,6 +197,124 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
       admin -> admin = false
       info -> info = false
       else -> vm.selected = null
+    }
+  }
+}
+
+/**
+ * Lightweight startup splash shown while a saved session is restored.
+ * One infinite transition drives a gentle logo pulse, three bouncing dots
+ * and a soft progress sweep — cheap enough for weak phones (no blur,
+ * no particles, no images beyond the vector logo).
+ */
+@Composable
+fun BootLoadingScreen() {
+  val transition = rememberInfiniteTransition(label = "boot")
+  val pulse by
+    transition.animateFloat(
+      initialValue = 0.94f,
+      targetValue = 1.06f,
+      animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+      label = "pulse",
+    )
+  val glow by
+    transition.animateFloat(
+      initialValue = 0.35f,
+      targetValue = 0.85f,
+      animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+      label = "glow",
+    )
+  val sweep by
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Restart),
+      label = "sweep",
+    )
+  Box(
+    Modifier.fillMaxSize()
+      .background(
+        Brush.verticalGradient(
+          listOf(
+            MaterialTheme.colorScheme.background,
+            SignalBlue.copy(alpha = 0.16f),
+            MaterialTheme.colorScheme.background,
+          )
+        )
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Box(contentAlignment = Alignment.Center) {
+        Box(
+          Modifier.size(148.dp)
+            .scale(pulse)
+            .alpha(glow)
+            .clip(CircleShape)
+            .background(SignalBlue.copy(alpha = 0.22f))
+        )
+        Surface(
+          shape = CircleShape,
+          color = SignalBlue,
+          shadowElevation = 18.dp,
+          modifier = Modifier.size(104.dp).scale(pulse),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              painterResource(R.drawable.ic_baam_foreground),
+              contentDescription = "بام",
+              tint = Color.White,
+              modifier = Modifier.size(62.dp),
+            )
+          }
+        }
+      }
+      Spacer(Modifier.height(26.dp))
+      Text("بام", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+      Spacer(Modifier.height(6.dp))
+      Text(
+        "در حال ورود…",
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.height(28.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(3) { i ->
+          val dot by
+            transition.animateFloat(
+              initialValue = 0.35f,
+              targetValue = 1f,
+              animationSpec =
+                infiniteRepeatable(
+                  tween(450, delayMillis = i * 150),
+                  RepeatMode.Reverse,
+                ),
+              label = "dot$i",
+            )
+          Box(
+            Modifier.size(10.dp)
+              .scale(0.75f + dot * 0.45f)
+              .alpha(dot)
+              .clip(CircleShape)
+              .background(SignalBlue)
+          )
+        }
+      }
+      Spacer(Modifier.height(22.dp))
+      Box(
+        Modifier.width(168.dp)
+          .height(5.dp)
+          .clip(RoundedCornerShape(3.dp))
+          .background(MaterialTheme.colorScheme.surfaceVariant)
+      ) {
+        Box(
+          Modifier.fillMaxHeight()
+            .fillMaxWidth(0.38f)
+            .offset(x = (168 * sweep - 64).dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(SignalBlue)
+        )
+      }
     }
   }
 }

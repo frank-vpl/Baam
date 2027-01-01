@@ -747,7 +747,7 @@ func TestStoryViewersOwnerOnly(t *testing.T) {
 	h.call(h.two, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
 	h.call(h.two, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
 	h.call(h.two, "GET", fmt.Sprintf("/stories/%d/viewers", story), nil, 403)
-	body := h.call(h.one, "GET", fmt.Sprintf("/stories/%d/viewers?limit=1", story), nil, 200)
+	body := h.call(h.one, "GET", fmt.Sprintf("/stories/%d/viewers?after=0&limit=1", story), nil, 200)
 	if !bytes.Contains(body, []byte("bob")) {
 		t.Fatalf("owner must see viewer once: %s", body)
 	}

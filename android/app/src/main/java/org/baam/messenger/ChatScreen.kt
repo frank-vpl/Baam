@@ -1042,7 +1042,8 @@ fun MessageBubble(
                 vm.launch {
                   try {
                     val after = seenReaders.lastOrNull()?.optLong("id") ?: 0
-                    val more = vm.api.list("/messages/${m.optLong("id")}/seen?after=$after&limit=50")
+                    val cursor = if (after > 0) "after=$after&" else ""
+                    val more = vm.api.list("/messages/${m.optLong("id")}/seen?${cursor}limit=50")
                     seenReaders = (seenReaders + more).distinctBy { it.optLong("id") }
                   } finally {
                     seenLoading = false

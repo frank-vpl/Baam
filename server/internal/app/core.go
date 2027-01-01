@@ -368,7 +368,7 @@ func limit(r *http.Request) int {
 }
 func cursor(r *http.Request, key string) uint64 {
 	s := r.URL.Query().Get(key)
-	if s == "" {
+	if s == "" || s == "0" {
 		return 0
 	}
 	return parseID(s)

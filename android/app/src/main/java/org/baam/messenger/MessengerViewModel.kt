@@ -16,6 +16,9 @@ import org.json.JSONObject
 class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   val api = Api(app)
   var me by mutableStateOf<JSONObject?>(null)
+  // True only while a saved session is being restored at startup, so the
+  // login screen never flashes before we know whether the user is signed in.
+  var booting by mutableStateOf(api.store.token.isNotEmpty())
   var chats by mutableStateOf<List<JSONObject>>(emptyList())
   private var selectedValue by mutableStateOf<JSONObject?>(null)
   var selected: JSONObject?
@@ -123,7 +126,14 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   init {
-    if (api.store.token.isNotEmpty()) launch { signedIn() }
+    if (api.store.token.isNotEmpty())
+      launch {
+        try {
+          signedIn()
+        } finally {
+          booting = false
+        }
+      }
   }
 
   fun login(email: String, password: String, name: String, username: String, register: Boolean) =

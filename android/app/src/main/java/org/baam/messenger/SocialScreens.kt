@@ -268,6 +268,8 @@ fun StoryViewer(
   var viewers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
   var viewersLoading by remember { mutableStateOf(false) }
   var viewersEnd by remember { mutableStateOf(false) }
+  var viewersError by remember { mutableStateOf("") }
+  var viewersRetry by remember { mutableIntStateOf(0) }
   val stories = groups.getOrNull(authorIdx).orEmpty()
   val story = stories.getOrNull(storyIdx) ?: return
   val media = story.optJSONObject("media")
@@ -291,6 +293,7 @@ fun StoryViewer(
     showViewers = false
     viewers = emptyList()
     viewersEnd = false
+    viewersError = ""
     if (story.optLong("user_id") != vm.userId)
       runCatching { vm.api.call("POST", "/stories/${story.optLong("id")}/view") }
   }
@@ -384,7 +387,7 @@ fun StoryViewer(
             Text(if (paused) "ادامه" else "توقف", color = Color.White)
           }
           if (story.optLong("user_id") == vm.userId) {
-            TextButton(onClick = { paused = true; showViewers = true }) {
+            TextButton(onClick = { paused = true; viewersLoading = viewers.isEmpty(); showViewers = true }) {
               Icon(
                 painterResource(R.drawable.ic_eye),
                 contentDescription = "بینندگان استوری",
@@ -418,7 +421,11 @@ fun StoryViewer(
               Modifier.verticalScroll(rememberScrollState()),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              if (viewers.isEmpty() && !viewersLoading) Text("هنوز کسی این استوری را ندیده است.")
+              if (viewersError.isNotEmpty()) {
+                Text(viewersError, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { viewersError = ""; viewersRetry++ }) { Text("تلاش دوباره") }
+              } else if (viewers.isEmpty() && !viewersLoading && viewersEnd)
+                Text("هنوز کسی این استوری را ندیده است.")
               viewers.forEach { viewer ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   Avatar(vm, viewer.text("name"), viewer.optLong("avatar_id"), 40)
@@ -436,16 +443,19 @@ fun StoryViewer(
                 }
               }
               if (viewersLoading) Text("در حال بارگذاری…", style = MaterialTheme.typography.bodySmall)
-              LaunchedEffect(viewers.size, showViewers) {
+              LaunchedEffect(viewers.size, showViewers, viewersRetry) {
                 if (showViewers && !viewersLoading && !viewersEnd) {
                   viewersLoading = true
                   vm.launch {
                     try {
                       val after = viewers.lastOrNull()?.optLong("id") ?: 0
+                      val cursor = if (after > 0) "after=$after&" else ""
                       val more =
-                        vm.api.list("/stories/${story.optLong("id")}/viewers?after=$after&limit=50")
+                        vm.api.list("/stories/${story.optLong("id")}/viewers?${cursor}limit=50")
                       viewers = (viewers + more).distinctBy { it.optLong("id") }
                       if (more.size < 50) viewersEnd = true
+                    } catch (e: Throwable) {
+                      viewersError = e.message ?: "بارگذاری بینندگان ناموفق بود"
                     } finally {
                       viewersLoading = false
                     }
@@ -561,6 +571,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var deleteSelfConfirm by remember { mutableStateOf(false) }
   var deletePhotoConfirm by remember { mutableStateOf(false) }
   var blockConfirm by remember { mutableStateOf(false) }
+  var removeContactConfirm by remember { mutableStateOf(false) }
   var reportConfirm by remember { mutableStateOf(false) }
   var blocked by remember { mutableStateOf(false) }
   var muted by remember { mutableStateOf(false) }
@@ -690,18 +701,15 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         item {
           Button(
             onClick = {
-              vm.launch {
-                if (isContact) {
-                  vm.api.call("DELETE", "/contacts/${peer.optLong("id")}")
-                  isContact = false
-                  vm.error = "مخاطب حذف شد ✓"
-                } else {
+              if (isContact) {
+                removeContactConfirm = true
+              } else
+                vm.launch {
                   vm.api.call("POST", "/contacts", obj("identity" to peer.text("username")))
                   isContact = true
                   vm.error = "به مخاطبان اضافه شد ✓"
+                  vm.contacts = vm.api.list("/contacts")
                 }
-                vm.contacts = vm.api.list("/contacts")
-              }
             },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = RoundedCornerShape(26.dp),
@@ -969,6 +977,20 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       },
     )
   }
+  if (removeContactConfirm && peer != null)
+    ConfirmDialog(
+      title = "حذف از مخاطبان؟",
+      text = "«${peer.text("name")}» از مخاطبان تو حذف می‌شود. گفتگو و پیام‌ها حذف نمی‌شوند.",
+      confirmLabel = "حذف از مخاطبان",
+      onDismiss = { removeContactConfirm = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/contacts/${peer.optLong("id")}")
+        isContact = false
+        vm.error = "مخاطب حذف شد ✓"
+        vm.contacts = vm.api.list("/contacts")
+      }
+    }
   if (blockConfirm && peer != null)
     ConfirmDialog(
       title = if (blocked) "رفع مسدودی؟" else "مسدود کردن کاربر؟",
