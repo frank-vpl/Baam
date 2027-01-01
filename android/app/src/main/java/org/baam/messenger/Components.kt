@@ -138,6 +138,22 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
   }
 }
 
+/** آنلاین / آخرین بازدید امروز ۱۴:۳۰ / دیروز / تاریخ, device timezone. */
+fun presenceLabel(online: Boolean, lastSeenRaw: String): String {
+  if (online) return "آنلاین"
+  val seen = parseServerTime(lastSeenRaw) ?: return "آفلاین"
+  val minutes =
+    java.time.Duration.between(seen, java.time.ZonedDateTime.now()).toMinutes()
+  return when {
+    minutes < 2 -> "آنلاین"
+    minutes < 60 -> "آخرین بازدید $minutes دقیقه پیش"
+    seen.toLocalDate() == LocalDate.now() -> "آخرین بازدید امروز ${timeLabel(lastSeenRaw)}"
+    seen.toLocalDate() == LocalDate.now().minusDays(1) ->
+      "آخرین بازدید دیروز ${timeLabel(lastSeenRaw)}"
+    else -> "آخرین بازدید ${dateLabel(lastSeenRaw)}"
+  }
+}
+
 /** Short human snippet of a message, for quotes and previews. */
 fun messageSnippet(m: JSONObject): String {
   val text = m.text("body").ifBlank { m.text("caption") }
