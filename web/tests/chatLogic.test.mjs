@@ -109,6 +109,8 @@ test('tapping my own reaction again removes it; another emoji moves it', () => {
   assert.deepEqual(toggleReaction(start, '❤'), toggleReaction(start, ''));
   assert.deepEqual(toggleReaction(start, '👍'), [{ emoji: '❤', count: 1, mine: false }, { emoji: '👍', count: 2, mine: true }]);
   assert.deepEqual(toggleReaction([], '🔥'), [{ emoji: '🔥', count: 1, mine: true }]);
+  assert.deepEqual(toggleReaction(null, '❤'), [{ emoji: '❤', count: 1, mine: true }]);
+  assert.deepEqual(toggleReaction(undefined, '❤'), [{ emoji: '❤', count: 1, mine: true }]);
   assert.deepEqual(toggleReaction([{ emoji: '🔥', count: 1, mine: true }], ''), []);
 });
 
