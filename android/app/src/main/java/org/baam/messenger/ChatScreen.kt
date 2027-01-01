@@ -75,6 +75,18 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   var showAttach by remember { mutableStateOf(false) }
   var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
   var voiceFile by remember { mutableStateOf<File?>(null) }
+  var voicePreview by remember { mutableStateOf<File?>(null) }
+  var recordStartedAt by remember { mutableLongStateOf(0L) }
+  var recordElapsed by remember { mutableLongStateOf(0L) }
+  LaunchedEffect(recorder) {
+    if (recorder != null) {
+      recordStartedAt = System.currentTimeMillis()
+      while (true) {
+        recordElapsed = System.currentTimeMillis() - recordStartedAt
+        delay(200)
+      }
+    } else recordElapsed = 0L
+  }
   val downloader =
     rememberLauncherForActivityResult(
       ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -140,20 +152,23 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       runCatching {
           r?.stop()
           r?.release()
-          if (f != null)
-            vm.launch {
-              try {
-                vm.attachments = listOf(vm.api.upload(Uri.fromFile(f), "voice"))
-              } finally {
-                f.delete()
-              }
-            }
+          // Preview first: nothing is uploaded until the user sends it.
+          if (f != null && f.length() > 0) voicePreview = f else f?.delete()
         }
         .onFailure {
           f?.delete()
           vm.error = "ویس کوتاه یا نامعتبر"
         }
     } else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+  }
+  fun cancelRecording() {
+    runCatching {
+      recorder?.stop()
+      recorder?.release()
+    }
+    recorder = null
+    voiceFile?.delete()
+    voiceFile = null
   }
   val chat = vm.selected
   Column(Modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.background)) {
@@ -325,21 +340,67 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           }
         }
       }
-    if (canPost && vm.attachments.isNotEmpty())
+    if (canPost && vm.uploads.isNotEmpty())
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        vm.uploads.forEach { upload ->
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(
+              painterResource(
+                when (upload.kind) {
+                  "image" -> R.drawable.ic_camera
+                  "video" -> R.drawable.ic_play
+                  "voice", "music" -> R.drawable.ic_mic
+                  else -> R.drawable.ic_attach
+                }
+              ),
+              contentDescription = null,
+              tint = SignalBlue,
+              modifier = Modifier.size(22.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(upload.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(
+                  "${(upload.progress * 100).toInt()}٪",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SignalBlue,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              LinearProgressIndicator(
+                progress = { upload.progress },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = SignalBlue,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+              )
+            }
+            FilledIconButton(
+              onClick = { vm.cancelUpload(upload.id) },
+              colors =
+                IconButtonDefaults.filledIconButtonColors(
+                  containerColor = Color(0xFFC62828),
+                  contentColor = Color.White,
+                ),
+              modifier = Modifier.size(38.dp),
+            ) {
+              Icon(painterResource(R.drawable.ic_close), contentDescription = "لغو آپلود", modifier = Modifier.size(18.dp))
+            }
+          }
+        }
+      }
+    if (canPost && vm.pendingFiles.isNotEmpty())
       Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        vm.attachments.forEach { f ->
+        vm.pendingFiles.forEach { f ->
           InputChip(
             selected = true,
-            onClick = {
-              vm.attachments = vm.attachments.filterNot { it.optLong("id") == f.optLong("id") }
-              // Upload already finished: delete the orphan on the server too.
-              if (f.optLong("id") > 0)
-                vm.launch { runCatching { vm.api.call("DELETE", "/media/${f.optLong("id")}") } }
-            },
-            label = { Text(f.text("name")) },
+            onClick = { vm.removePending(f) },
+            label = { Text(f.name) },
             trailingIcon = {
               Icon(
                 painterResource(R.drawable.ic_close),
@@ -382,6 +443,22 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             showPoll = true
           }
       }
+    if (canPost && recorder != null)
+      RecordingBar(elapsedMs = recordElapsed, onCancel = { cancelRecording() }, onStop = { toggleVoice() })
+    if (canPost && voicePreview != null)
+      VoicePreviewBar(
+        file = voicePreview!!,
+        onCancel = {
+          voicePreview?.delete()
+          voicePreview = null
+        },
+        onSend = {
+          val f = voicePreview!!
+          voicePreview = null
+          vm.addAttachments(listOf(Uri.fromFile(f)), forcedKind = "voice")
+          vm.send(draft) { draft = "" }
+        },
+      )
     if (canPost)
     Row(
       Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -409,7 +486,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           vm.typing()
         },
         modifier = Modifier.weight(1f),
-        placeholder = { Text(if (vm.attachments.isEmpty()) "پیام…" else "کپشن…") },
+        placeholder = { Text(if (vm.pendingFiles.isEmpty()) "پیام…" else "کپشن…") },
         shape = RoundedCornerShape(26.dp),
         maxLines = 5,
         colors =
@@ -420,7 +497,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             unfocusedIndicatorColor = Color.Transparent,
           ),
       )
-      val canSend = draft.isNotBlank() || vm.attachments.isNotEmpty()
+      val canSend = (draft.isNotBlank() || vm.pendingFiles.isNotEmpty()) && vm.uploads.isEmpty()
       FilledIconButton(
         onClick = { if (canSend) vm.send(draft) { draft = "" } else toggleVoice() },
         enabled = !vm.busy,
@@ -1667,4 +1744,170 @@ fun captureLocation(
         )
     }
     .onFailure { onError("اجازه یا سرویس مکان‌یابی در دسترس نیست") }
+}
+
+/** Recording bar: pulsing red dot, animated waveform, elapsed time, cancel/stop. */
+@Composable
+fun RecordingBar(elapsedMs: Long, onCancel: () -> Unit, onStop: () -> Unit) {
+  val pulse = remember { Animatable(0.35f) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      pulse.animateTo(1f, tween(450))
+      pulse.animateTo(0.35f, tween(450))
+    }
+  }
+  Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+    Row(
+      Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        Modifier.size(14.dp)
+          .clip(CircleShape)
+          .background(Color(0xFFC62828).copy(alpha = pulse.value))
+      )
+      Text(
+        durationLabel(elapsedMs),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+      )
+      Row(
+        Modifier.weight(1f).height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        val tick = (elapsedMs / 200).toInt()
+        for (i in 0 until 24) {
+          val seed = ((i * 17 + tick * 7) % 23)
+          Box(
+            Modifier.width(3.dp)
+              .height((6 + seed).dp)
+              .clip(RoundedCornerShape(2.dp))
+              .background(Color(0xFFC62828).copy(alpha = 0.75f))
+          )
+        }
+      }
+      TextButton(onClick = onCancel) { Text("لغو", color = Color(0xFFC62828)) }
+      FilledIconButton(
+        onClick = onStop,
+        colors =
+          IconButtonDefaults.filledIconButtonColors(
+            containerColor = Color(0xFFC62828),
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.size(46.dp),
+      ) {
+        Icon(painterResource(R.drawable.ic_stop), contentDescription = "پایان ضبط و پیش‌نمایش")
+      }
+    }
+  }
+}
+
+/** Voice preview: play/pause locally, then send (upload starts only then) or cancel. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun VoicePreviewBar(file: File, onCancel: () -> Unit, onSend: () -> Unit) {
+  val context = LocalContext.current
+  var player by remember(file) { mutableStateOf<ExoPlayer?>(null) }
+  var playing by remember(file) { mutableStateOf(false) }
+  var position by remember(file) { mutableLongStateOf(0L) }
+  var duration by remember(file) { mutableLongStateOf(0L) }
+  DisposableEffect(file) { onDispose { player?.release() } }
+  LaunchedEffect(player, playing) {
+    while (player != null) {
+      position = player?.currentPosition ?: 0L
+      duration = player?.duration?.takeIf { it > 0 } ?: duration
+      if (player?.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+        playing = false
+        position = 0L
+        player?.seekTo(0)
+        player?.pause()
+      }
+      delay(200)
+    }
+  }
+  Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+    Row(
+      Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      FilledIconButton(
+        onClick = {
+          val existing = player
+          if (existing == null) {
+            player =
+              ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                prepare()
+                playWhenReady = true
+              }
+            playing = true
+          } else if (playing) {
+            existing.pause()
+            playing = false
+          } else {
+            existing.play()
+            playing = true
+          }
+        },
+        colors =
+          IconButtonDefaults.filledIconButtonColors(
+            containerColor = SignalBlue,
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.size(46.dp),
+      ) {
+        Icon(
+          painterResource(if (playing) R.drawable.ic_stop else R.drawable.ic_play),
+          contentDescription = if (playing) "توقف پیش‌نمایش" else "پخش پیش‌نمایش",
+        )
+      }
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("پیش‌نمایش ویس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        LinearProgressIndicator(
+          progress = {
+            if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+          },
+          modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+          color = SignalBlue,
+          trackColor = MaterialTheme.colorScheme.surface,
+        )
+        Text(
+          durationLabel(if (playing || position > 0) position else duration),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      TextButton(
+        onClick = {
+          player?.release()
+          player = null
+          onCancel()
+        }
+      ) {
+        Text("لغو", color = Color(0xFFC62828))
+      }
+      FilledIconButton(
+        onClick = {
+          player?.release()
+          player = null
+          onSend()
+        },
+        colors =
+          IconButtonDefaults.filledIconButtonColors(
+            containerColor = SignalBlue,
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.size(46.dp),
+      ) {
+        Icon(
+          painterResource(R.drawable.ic_send),
+          contentDescription = "ارسال ویس",
+          modifier = Modifier.graphicsLayer(scaleX = -1f),
+        )
+      }
+    }
+  }
 }

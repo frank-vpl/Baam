@@ -161,6 +161,10 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 		fail(429, "upload queue busy")
 	}
 	kind, purpose := r.URL.Query().Get("kind"), r.URL.Query().Get("purpose")
+	uploadID := r.URL.Query().Get("upload_id")
+	if uploadID != "" && a.uploadCancelled(u.ID, uploadID) {
+		fail(499, "upload cancelled")
+	}
 	if purpose == "" {
 		purpose = "attachment"
 	}
@@ -266,7 +270,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 	if (kind == "voice" || kind == "music") && !strings.HasPrefix(detected, "audio/") && detected != "application/ogg" && detected != "video/webm" {
 		fail(400, "unsupported audio container")
 	}
-	m := Media{OwnerID: u.ID, Kind: kind, Purpose: purpose, Name: name, MIME: detected, Path: randomToken(24) + ".bin"}
+	m := Media{OwnerID: u.ID, Kind: kind, Purpose: purpose, Name: name, MIME: detected, Path: randomToken(24) + ".bin", UploadID: uploadID}
 	check(a.DB.Create(&m).Error)
 	path := filepath.Join(a.Config.Storage, m.Path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -284,6 +288,11 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 	}()
 	size, err := a.writeEncrypted(f, source, m.ID, max)
 	check(err)
+	if uploadID != "" && a.uploadCancelled(u.ID, uploadID) {
+		// Cancelled mid/just-after upload: deferred cleanup removes the
+		// partial/complete file and its record; nothing is saved.
+		fail(499, "upload cancelled")
+	}
 	m.Size = size
 	check(a.DB.Save(&m).Error)
 	ok = true
@@ -398,4 +407,42 @@ func mediaReferenced(tx *gorm.DB, mid uint64) bool {
 	}
 	check(tx.Model(&Story{}).Where("media_id = ? AND expires_at > ?", mid, time.Now()).Count(&n).Error)
 	return n > 0
+}
+
+func (a *App) uploadCancelled(uid uint64, uploadID string) bool {
+	a.uploadMu.Lock()
+	defer a.uploadMu.Unlock()
+	_, ok := a.cancelled[fmt.Sprintf("%d:%s", uid, uploadID)]
+	return ok
+}
+
+// cancelUpload registers the cancellation so an in-flight upload with this
+// client id is discarded, and deletes the file if it already completed
+// (but is not referenced by any message/story/avatar yet).
+func (a *App) cancelUpload(w http.ResponseWriter, r *http.Request, u User) {
+	uploadID := r.PathValue("upload")
+	if len(uploadID) < 8 || len(uploadID) > 64 {
+		fail(400, "invalid upload id")
+	}
+	a.uploadMu.Lock()
+	if a.cancelled == nil {
+		a.cancelled = map[string]time.Time{}
+	}
+	for k, t := range a.cancelled {
+		if time.Since(t) > time.Hour {
+			delete(a.cancelled, k)
+		}
+	}
+	a.cancelled[fmt.Sprintf("%d:%s", u.ID, uploadID)] = time.Now()
+	a.uploadMu.Unlock()
+	var ms []Media
+	check(a.DB.Where("owner_id = ? AND upload_id = ?", u.ID, uploadID).Find(&ms).Error)
+	for _, m := range ms {
+		if mediaReferenced(a.DB, m.ID) || m.Retained {
+			continue
+		}
+		check(a.DB.Delete(&Media{}, m.ID).Error)
+		_ = os.Remove(filepath.Join(a.Config.Storage, m.Path))
+	}
+	respond(w, 200, map[string]bool{"ok": true})
 }

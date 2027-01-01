@@ -237,7 +237,13 @@ class Api(val context: Context) {
 
   suspend fun list(path: String) = JSONArray(call("GET", path)).objects()
 
-  suspend fun upload(uri: Uri, kind: String, purpose: String = "attachment"): JSONObject =
+  suspend fun upload(
+    uri: Uri,
+    kind: String,
+    purpose: String = "attachment",
+    uploadId: String = java.util.UUID.randomUUID().toString(),
+    onProgress: (Float) -> Unit = {},
+  ): JSONObject =
     withContext(Dispatchers.IO) {
       val resolver = context.contentResolver
       var name = "upload"
@@ -269,10 +275,13 @@ class Api(val context: Context) {
           override fun writeTo(sink: BufferedSink) {
             (resolver.openInputStream(uri) ?: throw IOException("فایل خوانده نشد")).use { input ->
               val buffer = ByteArray(65536)
+              var done = 0L
               while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
                 sink.write(buffer, 0, n)
+                done += n
+                if (size > 0) onProgress((done.toFloat() / size).coerceIn(0f, 1f))
               }
             }
           }
@@ -282,10 +291,16 @@ class Api(val context: Context) {
           .setType(MultipartBody.FORM)
           .addFormDataPart("file", name, stream)
           .build()
-      client
-        .newCall(request("/media?kind=$kind&purpose=$purpose").post(multipart).build())
-        .execute()
-        .use { r ->
+      val call =
+        client.newCall(
+          request("/media?kind=$kind&purpose=$purpose&upload_id=$uploadId").post(multipart).build()
+        )
+      // Cancelling the coroutine aborts the HTTP upload mid-stream; the
+      // server then deletes the partial file and record.
+      val job = currentCoroutineContext()[Job]
+      val watcher = launch { job?.join(); if (job?.isCancelled == true) call.cancel() }
+      try {
+        call.execute().use { r ->
           val raw = r.body?.string().orEmpty()
           if (!r.isSuccessful)
             throw IOException(
@@ -293,6 +308,9 @@ class Api(val context: Context) {
             )
           JSONObject(raw)
         }
+      } finally {
+        watcher.cancel()
+      }
     }
 
   suspend fun download(

@@ -110,6 +110,7 @@ type Media struct {
 	Size      int64     `json:"size"`
 	Removed   bool      `gorm:"index" json:"removed"`
 	Retained  bool      `json:"-"`
+	UploadID  string    `gorm:"size:64;index" json:"-"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
 type Poll struct {

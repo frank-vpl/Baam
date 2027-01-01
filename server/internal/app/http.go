@@ -68,6 +68,7 @@ func (a *App) Handler() http.Handler {
 	route("POST", "/conversations/{id}/read", a.markRead)
 	route("GET", "/conversations/{id}/pins", a.pins)
 	route("POST", "/media", a.upload)
+	route("DELETE", "/media/by-upload/{upload}", a.cancelUpload)
 	route("DELETE", "/media/{id}", a.deleteMedia)
 	route("GET", "/media/{id}", a.download)
 	route("PUT", "/me/avatar", a.setAvatar)

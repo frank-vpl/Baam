@@ -23,7 +23,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     set(value) {
       if (value?.optLong("id") != selectedValue?.optLong("id")) {
         messages = emptyList()
-        attachments = emptyList()
+        pendingFiles = emptyList()
         pins = emptyList()
         reply = null
         editing = null
@@ -36,7 +36,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
   var messages by mutableStateOf<List<JSONObject>>(emptyList())
-  var attachments by mutableStateOf<List<JSONObject>>(emptyList())
+  data class PendingFile(val uri: Uri, val name: String, val kind: String)
+  // Selected files stay local only; nothing is uploaded (or saved on the
+  // server) until the user actually presses send.
+  var pendingFiles by mutableStateOf<List<PendingFile>>(emptyList())
   var invitations by mutableStateOf<List<JSONObject>>(emptyList())
   var storyList by mutableStateOf<List<JSONObject>>(emptyList())
   var explore by mutableStateOf<List<JSONObject>>(emptyList())
@@ -55,6 +58,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var highlightId by mutableLongStateOf(0L)
   var jumpTarget by mutableLongStateOf(0L)
   var downloads by mutableStateOf<Map<Long, Float>>(emptyMap())
+  data class UploadItem(val id: String, val name: String, val kind: String, val progress: Float)
+  var uploads by mutableStateOf<List<UploadItem>>(emptyList())
+  private val uploadJobs = mutableMapOf<String, Job>()
   private val downloadJobs = mutableMapOf<Long, Job>()
   private var socket: WebSocket? = null
   private var retry: Job? = null
@@ -147,7 +153,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     selected = null
     messages = emptyList()
     chats = emptyList()
-    attachments = emptyList()
+    pendingFiles = emptyList()
     connected = false
   }
 
@@ -155,7 +161,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     selected = chat
     reply = null
     editing = null
-    attachments = emptyList()
+    pendingFiles = emptyList()
     refreshMessages()
     val cid = chat.optLong("id")
     if (cid > 0)
@@ -258,9 +264,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     downloadJobs[mediaId]?.cancel()
   }
 
-  fun addAttachments(uris: List<Uri>, forcedKind: String? = null) = launch {
-    val targetConversation = selected?.optLong("id") ?: return@launch
-    if (attachments.size + uris.size > 4) error("حداکثر چهار تصویر")
+  fun addAttachments(uris: List<Uri>, forcedKind: String? = null) {
     for (uri in uris) {
       val mime = api.context.contentResolver.getType(uri).orEmpty()
       val kind =
@@ -271,16 +275,81 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
             mime.startsWith("audio/") -> "music"
             else -> "document"
           }
-      if (
-        attachments.isNotEmpty() && (kind != "image" || attachments.first().text("kind") != "image")
-      )
-        error("هر پیام یک فایل یا حداکثر چهار تصویر دارد")
-      val uploaded = api.upload(uri, kind)
-      check(selected?.optLong("id") == targetConversation) {
-        "گفتگو تغییر کرد؛ پیوست به گفتگوی دیگری اضافه نشد"
+      if (pendingFiles.isNotEmpty() &&
+          (kind != "image" || pendingFiles.first().kind != "image")) {
+        error = "هر پیام یک فایل یا حداکثر چهار تصویر دارد"
+        return
       }
-      attachments = attachments + uploaded
+      if (kind == "image" && pendingFiles.size >= 4) {
+        error = "حداکثر چهار تصویر"
+        return
+      }
+      pendingFiles = pendingFiles + PendingFile(uri, displayName(uri), kind)
     }
+  }
+
+  fun removePending(file: PendingFile) {
+    pendingFiles = pendingFiles.filterNot { it == file }
+  }
+
+  fun cancelUpload(uploadId: String) {
+    uploadJobs[uploadId]?.cancel()
+  }
+
+  fun displayName(uri: Uri): String {
+    if (uri.scheme == "file") return java.io.File(uri.path ?: "").name.ifBlank { "فایل" }
+    return runCatching {
+        api.context.contentResolver
+          .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+          ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+      }
+      .getOrNull()
+      ?.ifBlank { null } ?: "فایل"
+  }
+
+  /**
+   * Uploads selected files only now, at send time, with progress rows.
+   * Cancelling an upload aborts the send and deletes anything already
+   * uploaded for this message, so nothing is saved on the server.
+   */
+  private suspend fun uploadPending(cid: Long): List<JSONObject> {
+    val files = pendingFiles.toList()
+    if (files.isEmpty()) return emptyList()
+    val uploaded = mutableListOf<JSONObject>()
+    try {
+      for (file in files) {
+        val uploadId = UUID.randomUUID().toString()
+        uploads = uploads + UploadItem(uploadId, file.name, file.kind, 0f)
+        val job = kotlinx.coroutines.currentCoroutineContext()[Job]
+        if (job != null) uploadJobs[uploadId] = job
+        try {
+          uploaded +=
+            api.upload(file.uri, file.kind, uploadId = uploadId) { progress ->
+              uploads =
+                uploads.map { if (it.id == uploadId) it.copy(progress = progress) else it }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            runCatching { api.call("DELETE", "/media/by-upload/$uploadId") }
+            uploaded.forEach {
+              runCatching { api.call("DELETE", "/media/${it.optLong("id")}") }
+            }
+          }
+          pendingFiles = pendingFiles.filterNot { it == file }
+          error = "آپلود لغو شد؛ چیزی روی سرور ذخیره نشد"
+          throw e
+        } finally {
+          uploads = uploads.filterNot { it.id == uploadId }
+          uploadJobs.remove(uploadId)
+        }
+      }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      uploaded.forEach { runCatching { api.call("DELETE", "/media/${it.optLong("id")}") } }
+      throw e
+    }
+    return uploaded
   }
 
   fun send(text: String, onDone: () -> Unit) = launch {
@@ -297,7 +366,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       )
       if (selected?.optLong("id") == cid) editing = null
     } else {
-      val media = attachments.toList()
+      val media = uploadPending(cid)
       val payload =
         obj(
           "kind" to if (media.isEmpty()) "text" else media.first().text("kind"),
@@ -316,7 +385,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       if (pendingSends[cid]?.second == requestID) pendingSends.remove(cid)
       if (selected?.optLong("id") == cid) {
         reply = null
-        attachments = emptyList()
+        pendingFiles = emptyList()
       }
     }
     onDone()

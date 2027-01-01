@@ -143,6 +143,8 @@ type App struct {
 	rateMu      sync.Mutex
 	rates       map[string]*rateEntry
 	uploads     chan struct{}
+	uploadMu    sync.Mutex
+	cancelled   map[string]time.Time
 	authSlots   chan struct{}
 	retentionMu sync.Mutex
 }
@@ -195,7 +197,7 @@ func New(db *gorm.DB, c Config) (*App, error) {
 		return nil, e
 	}
 	c.Storage = abs
-	a := &App{DB: db, Config: c, cipher: aead, Hub: NewHub(), rates: map[string]*rateEntry{}, uploads: make(chan struct{}, 4), authSlots: make(chan struct{}, 4)}
+	a := &App{DB: db, Config: c, cipher: aead, Hub: NewHub(), rates: map[string]*rateEntry{}, uploads: make(chan struct{}, 4), cancelled: map[string]time.Time{}, authSlots: make(chan struct{}, 4)}
 	return a, nil
 }
 func (a *App) Migrate() error {

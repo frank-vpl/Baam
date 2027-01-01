@@ -465,3 +465,36 @@ func TestSeenReceipts(t *testing.T) {
 		t.Fatalf("seen message must report reader: %s", list)
 	}
 }
+
+func TestUploadCancelPreventsSave(t *testing.T) {
+	h := setup(t)
+	upload := func(uploadID string, status int) []byte {
+		var body bytes.Buffer
+		mp := multipart.NewWriter(&body)
+		part, _ := mp.CreateFormFile("file", "note.txt")
+		_, _ = part.Write([]byte("hello upload"))
+		_ = mp.Close()
+		r := httptest.NewRequest("POST", "/v1/media?kind=document&upload_id="+uploadID, &body)
+		r.Header.Set("Authorization", "Bearer "+h.one)
+		r.Header.Set("Content-Type", mp.FormDataContentType())
+		w := httptest.NewRecorder()
+		h.a.Handler().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("upload %s: got %d want %d: %s", uploadID, w.Code, status, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	// Cancel first: the upload must not be saved at all.
+	h.call(h.one, "DELETE", "/media/by-upload/cancel-first-1", nil, 200)
+	upload("cancel-first-1", 499)
+	var n int64
+	h.a.DB.Model(&Media{}).Where("upload_id = ?", "cancel-first-1").Count(&n)
+	if n != 0 {
+		t.Fatalf("cancelled upload left %d media rows", n)
+	}
+	// Cancel after completion (unreferenced): file and record are deleted.
+	created := upload("cancel-after-1", 201)
+	fid := mid(created)
+	h.call(h.one, "DELETE", "/media/by-upload/cancel-after-1", nil, 200)
+	h.call(h.one, "GET", fmt.Sprintf("/media/%d", fid), nil, 404)
+}
