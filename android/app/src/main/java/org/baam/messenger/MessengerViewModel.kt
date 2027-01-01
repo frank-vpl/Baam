@@ -135,6 +135,14 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (selected != null) refreshMessages()
   }
 
+  fun togglePinChat(chat: JSONObject) = launch {
+    val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
+    val pinned = !chat.optBoolean("pinned")
+    api.call("PUT", "/conversations/$cid/pin", obj("pinned" to pinned))
+    refreshLists()
+    error = if (pinned) "گفتگو سنجاق شد ✓" else "سنجاق گفتگو برداشته شد ✓"
+  }
+
   fun loadMoreChats() = launch {
     val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
     chats =
@@ -390,6 +398,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
     onDone()
     if (selected?.optLong("id") == cid) refreshMessages()
+    refreshLists()
   }
 
   fun sendLocation(lat: Double, lon: Double) = launch {
@@ -404,6 +413,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       ),
     )
     if (selected?.optLong("id") == cid) refreshMessages()
+    refreshLists()
   }
 
   fun messageAction(m: JSONObject, action: String) = launch {
@@ -703,8 +713,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                   "message.read" -> applyRead(e)
                   "message.created",
                   "message.updated",
-                  "message.deleted" -> {
+                  "message.deleted",
+                  "conversation.updated" -> {
                     applyIncoming(e)
+                    // Chat-list preview/unread must follow realtime events
+                    // even when another (or no) chat is open.
+                    refreshLists()
                     runCatching { syncInbox(api) }
                   }
                   "invitation.created" -> invitations = api.list("/invitations")
