@@ -378,6 +378,9 @@ fun Field(
     supportingText =
       error?.let { e -> { Text(e, color = MaterialTheme.colorScheme.error) } },
     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+    visualTransformation =
+      if (keyboardType == KeyboardType.Password) androidx.compose.ui.text.input.PasswordVisualTransformation()
+      else androidx.compose.ui.text.input.VisualTransformation.None,
     modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
     shape = RoundedCornerShape(16.dp),
   )
@@ -1167,6 +1170,11 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       dirSize(cacheContext.cacheDir) + dirSize(cacheContext.externalCacheDir)
     }
   var confirmDeletePhoto by remember { mutableStateOf(false) }
+  var editing by remember { mutableStateOf(false) }
+  var showPassword by remember { mutableStateOf(false) }
+  var oldPassword by remember { mutableStateOf("") }
+  var newPassword by remember { mutableStateOf("") }
+  var confirmPassword by remember { mutableStateOf("") }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
       it?.let { u -> vm.setProfileAvatar(u) }
@@ -1192,11 +1200,25 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
       )
+      if (user.text("bio").isNotBlank())
+        Text(user.text("bio"), style = MaterialTheme.typography.bodyMedium)
       Row {
         TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("تغییر عکس") }
         TextButton(onClick = { confirmDeletePhoto = true }) { Text("حذف عکس") }
       }
     }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Column {
+        ProfileMenuRow("✏️", "ویرایش پروفایل", "نام، آیدی و بیو") { editing = !editing }
+        HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        ProfileMenuRow("🔐", "تغییر رمز عبور", "رمز فعلی و رمز تازه") { showPassword = true }
+        if (vm.isAdmin) {
+          HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+          ProfileMenuRow("🛠️", "پنل مدیریت", "کاربران، نقش‌ها و گزارش‌ها") { onAdmin() }
+        }
+      }
+    }
+    if (editing) {
     Field(name, { name = it }, "نام نمایشی")
     Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
     Field(bio, { if (it.length <= 200) bio = it }, "بیو")
@@ -1215,6 +1237,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           )
           vm.me = vm.api.json("GET", "/me")
           vm.error = "پروفایل با موفقیت ذخیره شد ✓"
+          editing = false
         }
       },
       modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -1223,16 +1246,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     ) {
       Text("ذخیره تغییرات")
     }
-    if (vm.isAdmin)
-      FilledTonalButton(
-        onClick = onAdmin,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(26.dp),
-      ) {
-        Icon(painterResource(R.drawable.ic_settings), contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text("پنل مدیریت")
-      }
+    }
     Text(
       "دریافت بدون فایربیس با اتصال زنده و بررسی دوره‌ای انجام می‌شود. در حالت توقف اجباری یا محدودیت باتری، اعلان فوری تضمین نمی‌شود.",
       style = MaterialTheme.typography.bodySmall,
@@ -1286,6 +1300,38 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       Text("خروج از حساب")
     }
   }
+  if (showPassword)
+    AlertDialog(
+      onDismissRequest = { showPassword = false },
+      shape = RoundedCornerShape(28.dp),
+      title = { Text("تغییر رمز عبور") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field(oldPassword, { oldPassword = it }, "رمز فعلی", keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
+          Field(newPassword, { newPassword = it }, "رمز تازه؛ حداقل ۱۰ کاراکتر", keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
+          Field(confirmPassword, { confirmPassword = it }, "تکرار رمز تازه", keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
+          if (newPassword.isNotEmpty() && newPassword != confirmPassword)
+            Text("رمز تازه و تکرارش یکی نیستند", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            vm.launch {
+              vm.api.call("PATCH", "/me", obj("old_password" to oldPassword, "password" to newPassword))
+              oldPassword = ""; newPassword = ""; confirmPassword = ""
+              showPassword = false
+              vm.error = "رمز عبور تغییر کرد؛ دوباره وارد شو ✓"
+              vm.logout()
+            }
+          },
+          enabled = oldPassword.isNotEmpty() && newPassword.length >= 10 && newPassword == confirmPassword,
+          shape = RoundedCornerShape(20.dp),
+          colors = signalButtonColors(),
+        ) { Text("تغییر رمز") }
+      },
+      dismissButton = { TextButton(onClick = { showPassword = false }) { Text("انصراف") } },
+    )
   if (confirmLogout)
     ConfirmDialog(
       title = "خروج از حساب؟",
@@ -1325,4 +1371,21 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         vm.me = vm.api.json("GET", "/me")
       }
     }
+}
+
+
+@Composable
+fun ProfileMenuRow(icon: String, title: String, subtitle: String, onClick: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(icon, style = MaterialTheme.typography.titleLarge)
+    Spacer(Modifier.width(14.dp))
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
 }
