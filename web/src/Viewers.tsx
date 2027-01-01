@@ -51,6 +51,13 @@ export function UserProfileModal({ user, m, onClose, onMessage }: {
             <MessageCircle size={18} />{t('پیام دادن', 'Send message')}
           </button>
         )}
+        {!mine && session && (
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {profile.username && <button type="button" className="text-button" onClick={() => { void navigator.clipboard?.writeText('@' + profile.username); m.error(new Error(t('آیدی کپی شد ✓', 'ID copied ✓'))); }}>{t('کپی آیدی', 'Copy ID')}</button>}
+            <button type="button" className="text-button" onClick={async () => { try { const added = await m.call<User>('/contacts', 'POST', { identity: profile.username }); m.setData(d => ({ ...d, contacts: [...d.contacts.filter(u => u.id !== added.id), added] })); m.error(new Error(t('به مخاطبان اضافه شد ✓', 'Added to contacts ✓'))); } catch (e) { m.error(e); } }}>{t('افزودن به مخاطبان', 'Add to contacts')}</button>
+            <button type="button" className="text-button danger" onClick={async () => { if (!confirm(t('این کاربر مسدود شود؟', 'Block this user?'))) return; try { await m.call(`/blocks/${profile.id}`, 'PUT'); onClose(); } catch (e) { m.error(e); } }}>{t('مسدود کردن', 'Block')}</button>
+          </div>
+        )}
       </div>
     </Modal>
   );
