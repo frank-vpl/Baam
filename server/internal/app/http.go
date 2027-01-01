@@ -367,7 +367,8 @@ func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
 		Title      *string
 		Visibility *string
 		Slug       *string
-		AvatarID   *uint64 `json:"avatar_id"`
+		AvatarID   *uint64   `json:"avatar_id"`
+		AllowedReactions *[]string `json:"allowed_reactions"`
 	}
 	decode(r, &b)
 	if b.Title != nil {
@@ -400,6 +401,17 @@ func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	if b.AvatarID != nil {
 		c.AvatarID = a.avatarID(u, *b.AvatarID)
+	}
+	if b.AllowedReactions != nil {
+		if len(*b.AllowedReactions) > 32 {
+			fail(400, "too many allowed reactions")
+		}
+		for _, e := range *b.AllowedReactions {
+			if e == "" || len([]rune(e)) > 8 {
+				fail(400, "invalid reaction")
+			}
+		}
+		c.AllowedReactions = jsonString(*b.AllowedReactions)
 	}
 	check(a.DB.Transaction(func(tx *gorm.DB) error {
 		if b.AvatarID != nil && *b.AvatarID != 0 {
