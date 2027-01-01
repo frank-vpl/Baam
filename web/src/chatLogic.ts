@@ -57,6 +57,27 @@ export function makePendingChat(identity: string, contact: User | undefined, now
 }
 
 /**
+ * Chats shown in the conversation list. A pending direct chat (opened via
+ * Message / start-conversation but with no message sent yet) is NOT a
+ * conversation yet: it must not appear in the list or the count until the
+ * first message creates it on the server.
+ */
+export function visibleChats(chats: Chat[]): Chat[] {
+  return chats.filter(c => !c.local_only);
+}
+
+/** A pending direct chat with nothing in it can be dropped on leaving. */
+export function isEmptyPendingChat(
+  chat: Chat,
+  drafts: Record<number, string>,
+  messages: Record<number, unknown[]>,
+  queuedChatIds: ReadonlySet<number>,
+): boolean {
+  return !!chat.local_only && !drafts[chat.id]?.trim() &&
+    !(messages[chat.id]?.length) && !queuedChatIds.has(chat.id);
+}
+
+/**
  * Merge a fresh server conversation list into the local one without losing
  * local-only pending chats (not created on the server yet) or an optimistic
  * last message that the server has not acknowledged yet.
