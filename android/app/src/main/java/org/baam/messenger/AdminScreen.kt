@@ -194,6 +194,7 @@ fun UserDialog(
               )
             if (password.isNotBlank()) body.put("password", password)
             vm.api.call("PATCH", "/admin/users/${user.optLong("id")}", body)
+            vm.error = "کاربر با موفقیت ویرایش شد ✓"
             onSaved()
       }
     }
@@ -206,6 +207,7 @@ fun UserDialog(
     ) {
       vm.launch {
         vm.api.call("DELETE", "/admin/users/${user.optLong("id")}")
+        vm.error = "کاربر حذف شد ✓"
         onSaved()
       }
     }
@@ -383,6 +385,7 @@ fun RoleDialog(
       ) {
         vm.launch {
           vm.api.call("DELETE", "/admin/roles/${role.optLong("id")}")
+          vm.error = "نقش حذف شد ✓"
           onSaved()
         }
       }
@@ -908,6 +911,7 @@ fun AdminReports(vm: MessengerViewModel) {
                   onClick = {
                     vm.launch {
                       vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "approved"))
+                      vm.error = "گزارش تأیید شد ✓"
                       load(true)
                     }
                   },
@@ -917,6 +921,7 @@ fun AdminReports(vm: MessengerViewModel) {
                   onClick = {
                     vm.launch {
                       vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "rejected"))
+                      vm.error = "گزارش رد شد ✓"
                       load(true)
                     }
                   },
@@ -939,6 +944,7 @@ fun AdminReports(vm: MessengerViewModel) {
     ) {
       vm.launch {
         vm.api.call("PATCH", "/admin/reports", obj("status" to status, "all" to true))
+        vm.error = if (status == "approved") "همهٔ گزارش‌ها تأیید شدند ✓" else "همهٔ گزارش‌ها رد شدند ✓"
         load(true)
       }
     }

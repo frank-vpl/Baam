@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -871,14 +872,14 @@ fun MessageBubble(
                 "poll" -> PollCard(vm, m, contentColor)
                 else -> {
                   if (m.text("body").isNotBlank())
-                    LinkedText(m.text("body"), vm::mention, contentColor)
+                    LinkedText(m.text("body"), vm::mention, contentColor, onActions)
                 }
               }
               m.optJSONArray("media")?.objects()?.forEach { media ->
                 MediaTile(vm, media, onDownload, contentColor)
               }
               if (m.text("caption").isNotBlank())
-                LinkedText(m.text("caption"), vm::mention, contentColor)
+                LinkedText(m.text("caption"), vm::mention, contentColor, onActions)
             }
             Row(
               Modifier.align(Alignment.End),
@@ -934,7 +935,7 @@ fun MessageBubble(
                     color = contentColor.copy(alpha = 0.75f),
                   )
                 }
-              if (mine) {
+              if (mine && chatKind != "channel") {
                 val seenCount = m.optInt("seen_count")
                 if (seenCount > 0)
                   Row(
@@ -1324,7 +1325,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
 }
 
 @Composable
-fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface) {
+fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface, onLongClick: () -> Unit = {}) {
   val primary = if (color == Color.White) Color(0xFFBBD3FF) else SignalBlue
   val monoBg = color.copy(alpha = 0.18f)
   val context = LocalContext.current
@@ -1337,15 +1338,21 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
           buildAnnotatedString { appendRich(line, primary, monoBg, revealedSpoilers, lineIndex * 100000) }
         }
       Box(Modifier.fillMaxWidth(), contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
-        @Suppress("DEPRECATION")
-        ClickableText(
+        var layoutResult by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+        Text(
           annotated,
           style =
             MaterialTheme.typography.bodyLarge.copy(
               color = color,
               textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
             ),
-          onClick = { offset ->
+          onTextLayout = { layoutResult = it },
+          modifier = Modifier.pointerInput(line, annotated) {
+            detectTapGestures(
+              onLongPress = { onLongClick() },
+              onTap = { pos ->
+                val offset = layoutResult?.getOffsetForPosition(pos) ?: return@detectTapGestures
+                run {
             annotated.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
               val key = it.item.toIntOrNull() ?: -1
               revealedSpoilers = if (key in revealedSpoilers) revealedSpoilers - key else revealedSpoilers + key
@@ -1361,6 +1368,9 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
               ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
                 onMention(it.item)
               }
+                }
+              },
+            )
           },
         )
       }

@@ -751,6 +751,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     val media = api.upload(uri, "avatar", "avatar")
     api.call("PUT", "/me/avatar", obj("media_id" to media.optLong("id")))
     me = api.json("GET", "/me")
+    error = "عکس پروفایل با موفقیت تغییر کرد ✓"
   }
 
   fun mention(identity: String) = launch {

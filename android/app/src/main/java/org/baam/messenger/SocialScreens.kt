@@ -224,6 +224,7 @@ fun StoriesScreen(vm: MessengerViewModel) {
     ) {
       vm.launch {
         vm.api.call("DELETE", "/stories/${story.optLong("id")}")
+        vm.error = "استوری حذف شد ✓"
         vm.storyList = vm.api.list("/stories")
         viewerAuthor = null
       }
@@ -762,6 +763,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
             onClick = {
               vm.launch {
                 vm.api.call("POST", "/conversations/$cid/invite", obj("identity" to identity))
+                vm.error = "دعوت با موفقیت ارسال شد ✓"
                 identity = ""
               }
             }
@@ -786,6 +788,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               { v ->
                 vm.launch {
                   vm.api.call("PATCH", "/conversations/$cid/members/${vm.userId}", obj("muted" to v))
+                  vm.error = if (v) "گفتگو بی‌صدا شد ✓" else "صدای گفتگو فعال شد ✓"
                   muted = v
                 }
               },
@@ -904,6 +907,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       vm.launch {
         if (blocked) vm.api.call("DELETE", "/blocks/${peer.optLong("id")}")
         else vm.api.call("PUT", "/blocks/${peer.optLong("id")}")
+        vm.error = if (blocked) "کاربر از مسدودی خارج شد ✓" else "کاربر مسدود شد ✓"
         blocked = !blocked
       }
     }
@@ -933,6 +937,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
     ) {
       vm.launch {
         vm.api.call("DELETE", "/conversations/$cid")
+        vm.error = "گفتگو حذف شد ✓"
         vm.selected = null
         vm.refreshLists()
       }
@@ -960,6 +965,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
     ) {
       vm.launch {
         vm.api.call("DELETE", "/conversations/$cid/members/${vm.userId}")
+        vm.error = "از گفتگو خارج شدی ✓"
         vm.selected = null
         vm.refreshLists()
       }
@@ -1101,6 +1107,7 @@ fun MemberDialog(
       ) {
         vm.launch {
           vm.api.call("PUT", "/blocks/${user.optLong("id")}")
+          vm.error = "کاربر مسدود شد ✓"
           onChanged()
         }
       }

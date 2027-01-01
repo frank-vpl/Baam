@@ -1148,6 +1148,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
       vm.launch {
         if (u.optLong("id") > 0) vm.api.call("DELETE", "/contacts/${u.optLong("id")}")
         vm.contacts = vm.api.list("/contacts")
+        vm.error = "مخاطب حذف شد ✓"
       }
     }
   }
@@ -1231,7 +1232,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     }
     if (confirmDeletePhoto)
       ConfirmDialog(title = "حذف عکس پروفایل؟", text = "عکس پروفایل تو حذف می‌شود و حرف اول نامت نمایش داده می‌شود.", confirmLabel = "حذف عکس", onDismiss = { confirmDeletePhoto = false }) {
-        vm.launch { vm.api.call("DELETE", "/me/avatar"); vm.me = vm.api.json("GET", "/me") }
+        vm.launch { vm.api.call("DELETE", "/me/avatar"); vm.me = vm.api.json("GET", "/me"); vm.error = "عکس پروفایل حذف شد ✓" }
       }
     return
   }
@@ -1412,6 +1413,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       vm.launch {
         vm.api.call("DELETE", "/me/avatar")
         vm.me = vm.api.json("GET", "/me")
+        vm.error = "عکس پروفایل حذف شد ✓"
       }
     }
 }
