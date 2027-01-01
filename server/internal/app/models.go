@@ -40,6 +40,7 @@ type Conversation struct {
 	OwnerID    uint64    `json:"owner_id"`
 	AvatarID   *uint64   `json:"avatar_id"`
 	Badge      string    `gorm:"size:12" json:"badge"`
+	Bio        string    `gorm:"size:500" json:"bio"`
 	Explore    bool      `gorm:"index" json:"explore"`
 	AllowedReactions string `gorm:"type:text" json:"allowed_reactions"`
 	CreatedAt  time.Time `json:"created_at"`
