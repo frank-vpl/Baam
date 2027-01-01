@@ -1049,6 +1049,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
             obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio),
           )
           vm.me = vm.api.json("GET", "/me")
+          vm.error = "پروفایل با موفقیت ذخیره شد ✓"
         }
       },
       modifier = Modifier.fillMaxWidth().height(52.dp),
