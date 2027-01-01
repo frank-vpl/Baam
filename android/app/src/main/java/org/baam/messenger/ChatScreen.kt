@@ -46,7 +46,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -66,7 +71,7 @@ import org.json.JSONObject
 fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   val context = LocalContext.current
   val list = rememberLazyListState()
-  var draft by remember(vm.selected?.optLong("id")) { mutableStateOf("") }
+  var draft by remember(vm.selected?.optLong("id")) { mutableStateOf(TextFieldValue("")) }
   var chosen by remember { mutableStateOf<JSONObject?>(null) }
   var forward by remember { mutableStateOf<JSONObject?>(null) }
   var pendingDownload by remember { mutableStateOf<JSONObject?>(null) }
@@ -136,7 +141,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   }
   LaunchedEffect(vm.editing) {
     vm.editing?.let {
-      draft = if (it.text("kind") == "text") it.text("body") else it.text("caption")
+      draft = TextFieldValue(if (it.text("kind") == "text") it.text("body") else it.text("caption"))
     }
   }
   LaunchedEffect(list, vm.messages.size, vm.hasOlder) {
@@ -460,9 +465,38 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           val f = voicePreview!!
           voicePreview = null
           vm.addAttachments(listOf(Uri.fromFile(f)), forcedKind = "voice")
-          vm.send(draft) { draft = "" }
+          vm.send(draft.text) { draft = TextFieldValue("") }
         },
       )
+    if (canPost && draft.text.isNotEmpty()) {
+      fun wrap(pre: String, post: String = pre) {
+        val sel = draft.selection
+        val t = draft.text
+        val inner = if (sel.collapsed) "متن" else t.substring(sel.start, sel.end)
+        val nt = t.substring(0, sel.start) + pre + inner + post + t.substring(sel.end)
+        draft = TextFieldValue(nt, androidx.compose.ui.text.TextRange(sel.start + pre.length, sel.start + pre.length + inner.length))
+      }
+      Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        AssistChip(onClick = { wrap("**") }, label = { Text("B", fontWeight = FontWeight.Bold) })
+        AssistChip(onClick = { wrap("__") }, label = { Text("I", fontStyle = FontStyle.Italic) })
+        AssistChip(onClick = { wrap("`") }, label = { Text("mono", fontFamily = FontFamily.Monospace) })
+        AssistChip(onClick = { wrap("~~") }, label = { Text("S", textDecoration = TextDecoration.LineThrough) })
+        AssistChip(onClick = { wrap("||") }, label = { Text("اسپویلر") })
+        AssistChip(
+          onClick = {
+            val sel = draft.selection
+            val t = draft.text
+            val inner = if (sel.collapsed) "متن" else t.substring(sel.start, sel.end)
+            val nt = t.substring(0, sel.start) + "[" + inner + "](https://)" + t.substring(sel.end)
+            draft = TextFieldValue(nt, androidx.compose.ui.text.TextRange(sel.start + inner.length + 3, sel.start + inner.length + 11))
+          },
+          label = { Text("لینک") },
+        )
+      }
+    }
     if (canPost)
     Row(
       Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -501,9 +535,9 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             unfocusedIndicatorColor = Color.Transparent,
           ),
       )
-      val canSend = (draft.isNotBlank() || vm.pendingFiles.isNotEmpty()) && vm.uploads.isEmpty()
+      val canSend = (draft.text.isNotBlank() || vm.pendingFiles.isNotEmpty()) && vm.uploads.isEmpty()
       FilledIconButton(
-        onClick = { if (canSend) vm.send(draft) { draft = "" } else toggleVoice() },
+        onClick = { if (canSend) vm.send(draft.text) { draft = TextFieldValue("") } else toggleVoice() },
         enabled = !vm.busy,
         colors =
           IconButtonDefaults.filledIconButtonColors(
@@ -1152,33 +1186,142 @@ fun PollCard(vm: MessengerViewModel, m: JSONObject, contentColor: Color) {
   )
 }
 
+private val linkRegex =
+  Regex(
+    """(?i)(https?://[^\s<>\[\](){}"']+|www\.[^\s<>\[\](){}"']+|[a-z0-9][a-z0-9.-]*\.(com|ir|net|org|io|app|dev|me|co|info|xyz|online|site|tv|gg|link|pro|ai|cloud|tech|store|blog|news|live|chat|social|world|today|agency|center|company|digital|email|group|host|in|us|uk|de|fr|ru|cn|jp|kr|tr|ae|sa|qa|kw|om|bh|iq|af|pk)(/[^\s<>\[\](){}"']*)?)""",
+  )
+private val mentionRegex = Regex("@[a-z][a-z0-9_]{2,31}")
+
+private fun lineIsRtl(line: String): Boolean {
+  for (ch in line) {
+    val type = Character.getType(ch)
+    if (type == Character.OTHER_SYMBOL.toInt() || type == Character.SURROGATE.toInt()) continue
+    if (ch in '؀'..'ۿ' || ch in 'ݐ'..'ݿ' || ch in 'ࢠ'..'ࣿ' || ch in 'ﭐ'..'﷿' || ch in 'ﹰ'..'﻿') return true
+    if (ch.isLetter()) return false
+  }
+  return true
+}
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
+  text: String,
+  primary: Color,
+  monoBg: Color,
+) {
+  var i = 0
+  fun findClose(marker: String, from: Int): Int = text.indexOf(marker, from)
+  while (i < text.length) {
+    val rest = text.substring(i)
+    when {
+      rest.startsWith("```") -> {
+        val end = findClose("```", i + 3)
+        if (end > i + 3) {
+          withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
+            appendRich(text.substring(i + 3, end).trim('\n'), primary, monoBg)
+          }
+          i = end + 3
+          continue
+        }
+      }
+      rest.startsWith("`") -> {
+        val end = findClose("`", i + 1)
+        if (end > i + 1) {
+          withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
+            append(text.substring(i + 1, end))
+          }
+          i = end + 1
+          continue
+        }
+      }
+      rest.startsWith("**") || rest.startsWith("__") || rest.startsWith("~~") || rest.startsWith("||") -> {
+        val marker = rest.substring(0, 2)
+        val end = findClose(marker, i + 2)
+        if (end > i + 2) {
+          val style =
+            when (marker) {
+              "**" -> SpanStyle(fontWeight = FontWeight.Bold)
+              "__" -> SpanStyle(fontStyle = FontStyle.Italic)
+              "~~" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+              else -> SpanStyle(background = monoBg, color = Color.Transparent)
+            }
+          withStyle(style) { appendRich(text.substring(i + 2, end), primary, monoBg) }
+          i = end + 2
+          continue
+        }
+      }
+      rest.startsWith("[") -> {
+        val m = Regex("""\[([^\]]+)\]\((https?://[^)\s]+|www\.[^)\s]+|[a-z0-9.-]+\.[a-z]{2,}[^)\s]*)\)""").find(rest)
+        if (m != null && m.range.first == 0) {
+          val url = m.groupValues[2]
+          pushStringAnnotation("url", if (url.startsWith("http")) url else "https://$url")
+          withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) {
+            appendRich(m.groupValues[1], primary, monoBg)
+          }
+          pop()
+          i += m.range.last + 1
+          continue
+        }
+      }
+    }
+    val link = linkRegex.find(rest)
+    val mention = mentionRegex.find(rest)
+    val next =
+      listOfNotNull(
+        link?.let { it.range.first to ("url" to it) },
+        mention?.let { it.range.first to ("mention" to it) },
+      ).minByOrNull { it.first }
+    if (next == null) {
+      append(rest)
+      break
+    }
+    val (kind, m) = next.second
+    append(rest.substring(0, m.range.first))
+    var value = m.value
+    if (kind == "url") {
+      while (value.isNotEmpty() && value.last() in ".,;:!?؟،؛)]}»") value = value.dropLast(1)
+      pushStringAnnotation("url", if (value.startsWith("http")) value else "https://$value")
+      withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) { append(value) }
+      pop()
+      i += m.range.first + value.length
+    } else {
+      pushStringAnnotation("mention", value.drop(1))
+      withStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)) { append(value) }
+      pop()
+      i += m.range.last + 1
+    }
+  }
+}
+
 @Composable
 fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface) {
   val primary = if (color == Color.White) Color(0xFFBBD3FF) else SignalBlue
-  val annotated =
-    remember(text, primary) {
-      buildAnnotatedString {
-        var pos = 0
-        Regex("@[a-z][a-z0-9_]{2,31}").findAll(text).forEach { m ->
-          append(text.substring(pos, m.range.first))
-          pushStringAnnotation("mention", m.value.drop(1))
-          withStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)) { append(m.value) }
-          pop()
-          pos = m.range.last + 1
-        }
-        append(text.substring(pos))
+  val monoBg = color.copy(alpha = 0.18f)
+  val context = LocalContext.current
+  Column(Modifier.width(IntrinsicSize.Max)) {
+    text.split("\n").forEach { line ->
+      val rtl = lineIsRtl(line)
+      val annotated =
+        remember(line, primary, monoBg) { buildAnnotatedString { appendRich(line, primary, monoBg) } }
+      Box(Modifier.fillMaxWidth(), contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
+        @Suppress("DEPRECATION")
+        ClickableText(
+          annotated,
+          style =
+            MaterialTheme.typography.bodyLarge.copy(
+              color = color,
+              textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
+            ),
+          onClick = { offset ->
+            annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
+              runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item))) }
+            }
+              ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
+                onMention(it.item)
+              }
+          },
+        )
       }
     }
-  @Suppress("DEPRECATION")
-  ClickableText(
-    annotated,
-    style = MaterialTheme.typography.bodyLarge.copy(color = color),
-    onClick = { offset ->
-      annotated.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
-        onMention(it.item)
-      }
-    },
-  )
+  }
 }
 
 @Composable
