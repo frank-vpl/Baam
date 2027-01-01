@@ -491,13 +491,56 @@ func (a *App) reports(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	respond(w, 200, xs)
 }
+func (a *App) applyReport(rep Report, status string) {
+	if status == "approved" {
+		if rep.TargetType == "message" {
+			a.DB.Delete(&Message{}, "id = ?", rep.TargetID)
+		} else if rep.TargetType == "user" {
+			a.DB.Model(&User{}).Where("id = ?", rep.TargetID).Update("banned", true)
+			a.DB.Delete(&Session{}, "user_id = ?", rep.TargetID)
+		}
+	}
+	a.DB.Model(&Report{}).Where("id = ?", rep.ID).Updates(map[string]any{"closed": true, "status": status})
+}
 func (a *App) closeReport(w http.ResponseWriter, r *http.Request, u User) {
 	a.require(u, "admin.reports")
-	var b struct{ Closed bool }
+	var b struct {
+		Closed bool
+		Status string
+	}
 	decode(r, &b)
-	check(a.DB.Model(&Report{}).Where("id = ?", id(r)).Update("closed", b.Closed).Error)
+	if b.Status == "approved" || b.Status == "rejected" {
+		var rep Report
+		check(a.DB.First(&rep, id(r)).Error)
+		a.applyReport(rep, b.Status)
+	} else {
+		check(a.DB.Model(&Report{}).Where("id = ?", id(r)).Update("closed", b.Closed).Error)
+	}
 	a.audit(u, "report.update", id(r))
 	respond(w, 200, map[string]bool{"ok": true})
+}
+func (a *App) bulkReports(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.reports")
+	var b struct {
+		Status string
+		All    bool
+		IDs    []uint64
+	}
+	decode(r, &b)
+	if b.Status != "approved" && b.Status != "rejected" {
+		fail(400, "invalid status")
+	}
+	var reps []Report
+	q := a.DB.Where("closed = ?", false)
+	if !b.All {
+		q = q.Where("id IN ?", b.IDs)
+	}
+	check(q.Find(&reps).Error)
+	for _, rep := range reps {
+		a.applyReport(rep, b.Status)
+	}
+	a.audit(u, "report.bulk."+b.Status, uint64(len(reps)))
+	respond(w, 200, map[string]any{"ok": true, "count": len(reps)})
 }
 // adminConversationSearch finds groups/channels by title, slug or id so the
 // admin explore tab can search first and then edit badge/explore.
