@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -151,15 +152,19 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
     if (vm.me != null && Build.VERSION.SDK_INT >= 33)
       permission.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
-  // Like CCloud Android: the window fits system bars (no edge-to-edge), so
-  // Scaffold must not add system-bar insets again — that double inset was
-  // the empty grey strip under the bottom navigation bar.
+  // Like CCloud Android (root fitsSystemWindows): targetSdk 37 forces
+  // edge-to-edge, so pad the whole layout by system bars + cutout exactly
+  // once here. Top bar then sits below the status bar and the bottom
+  // navigation above the system navigation bar on every size/gesture mode.
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
   ) { padding ->
-    Column(Modifier.fillMaxSize().padding(padding)) {
+    Column(
+      Modifier.fillMaxSize().padding(padding)
+        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+    ) {
       if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = SignalBlue)
       val selected = vm.selected
       when {
@@ -192,6 +197,7 @@ fun AuthScreen(vm: MessengerViewModel) {
   var username by remember { mutableStateOf("") }
   var server by remember { mutableStateOf(vm.api.store.server) }
   var submitted by remember { mutableStateOf(false) }
+  var passwordVisible by remember { mutableStateOf(false) }
   val serverError =
     when {
       server.isBlank() -> "آدرس سرور را وارد کنید"
@@ -272,7 +278,16 @@ fun AuthScreen(vm: MessengerViewModel) {
       password,
       { password = it },
       label = { Text("رمز عبور؛ حداقل ۱۰ کاراکتر") },
-      visualTransformation = PasswordVisualTransformation(),
+      visualTransformation =
+        if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+      trailingIcon = {
+        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+          Icon(
+            painterResource(if (passwordVisible) R.drawable.ic_eye_off else R.drawable.ic_eye),
+            contentDescription = if (passwordVisible) "مخفی کردن رمز عبور" else "نمایش رمز عبور",
+          )
+        }
+      },
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
       isError = shown(passwordError, password) != null,
       supportingText =
@@ -470,9 +485,17 @@ fun initials(name: String): String {
   }
 }
 
-/** "2027-01-01T03:28:44Z" -> "03:28" (falls back gracefully). */
+/** Server timestamps are UTC; show them in the device timezone. */
+fun parseServerTime(raw: String): java.time.ZonedDateTime? =
+  runCatching {
+    java.time.OffsetDateTime.parse(raw).atZoneSameInstant(java.time.ZoneId.systemDefault())
+  }.getOrNull()
+    ?: runCatching {
+      java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault())
+    }.getOrNull()
+
 fun timeLabel(raw: String): String =
-  if (raw.length >= 16 && raw.getOrNull(10) == 'T') raw.substring(11, 16) else ""
+  parseServerTime(raw)?.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) ?: ""
 
 @Composable
 fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
