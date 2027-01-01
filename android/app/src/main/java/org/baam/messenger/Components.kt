@@ -27,6 +27,33 @@ import coil.request.ImageRequest
 import java.time.LocalDate
 import org.json.JSONObject
 
+
+/**
+ * Debounced username/slug availability check. Returns the inline Persian
+ * "already taken" error, or null when free / unchanged / not yet valid.
+ */
+@Composable
+fun rememberAvailability(
+  vm: MessengerViewModel,
+  kind: String,
+  value: String,
+  current: String = "",
+  server: String? = null,
+): String? {
+  var taken by remember(kind) { mutableStateOf<String?>(null) }
+  val v = value.trim().lowercase()
+  LaunchedEffect(v, server) {
+    taken = null
+    if (v.isEmpty() || v == current.trim().lowercase()) return@LaunchedEffect
+    if (!Regex("^[a-z][a-z0-9_]{2,31}$").matches(v)) return@LaunchedEffect
+    kotlinx.coroutines.delay(500)
+    val available =
+      runCatching { vm.api.availability(kind, v, server) }.getOrNull() ?: return@LaunchedEffect
+    if (!available) taken = "این آیدی قبلاً گرفته شده است"
+  }
+  return taken
+}
+
 /** Primary (Signal blue) button colors with guaranteed white text in both themes. */
 @Composable
 fun signalButtonColors() =
