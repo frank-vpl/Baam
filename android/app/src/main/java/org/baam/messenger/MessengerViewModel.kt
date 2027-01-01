@@ -84,6 +84,22 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
   private var busyCount = 0
+  // Infinite-scroll end/loading guards (server page size is 30).
+  private val pageLoading = mutableSetOf<String>()
+  private val pageEnded = mutableSetOf<String>()
+  private fun pageGate(key: String, more: Boolean): Boolean {
+    if (!more) {
+      pageEnded.remove(key)
+      return true
+    }
+    if (key in pageEnded || key in pageLoading) return false
+    pageLoading.add(key)
+    return true
+  }
+  private fun pageDone(key: String, received: Int) {
+    pageLoading.remove(key)
+    if (received < 30) pageEnded.add(key)
+  }
 
   // Every user action runs through here: nothing an action does (missing JSON
   // fields, a conversation switched mid-flight, a websocket refresh racing
@@ -172,12 +188,18 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     error = "گفتگو برای تو حذف شد ✓"
   }
 
-  fun loadMoreChats() = launch {
-    val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
-    chats =
-      (chats + api.list("/conversations?before=$before"))
-        .filter { it.optLong("id") > 0 }
-        .filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+  fun loadMoreChats() {
+    if (!pageGate("chats", true)) return
+    launch {
+      try {
+        val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
+        val next = api.list("/conversations?before=$before")
+        chats = (chats + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+        pageDone("chats", next.size)
+      } finally {
+        pageLoading.remove("chats")
+      }
+    }
   }
 
   fun logout() = launch {
@@ -583,20 +605,36 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
   fun search(q: String) = launch { searchResults = api.list("/search?q=" + Uri.encode(q)) }
 
-  fun loadExplore(more: Boolean = false) = launch {
-    val path =
-      "/explore" +
-        (if (more && explore.isNotEmpty()) "?before=${explore.lastOrNull()?.optLong("id") ?: 0}" else "")
-    val next = api.list(path)
-    explore = if (more) (explore + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+  fun loadExplore(more: Boolean = false) {
+    if (!pageGate("explore", more)) return
+    launch {
+      try {
+        val path =
+          "/explore" +
+            (if (more && explore.isNotEmpty()) "?before=${explore.lastOrNull()?.optLong("id") ?: 0}" else "")
+        val next = api.list(path)
+        explore = if (more) (explore + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+        pageDone("explore", next.size)
+      } finally {
+        pageLoading.remove("explore")
+      }
+    }
   }
 
-  fun loadStories(more: Boolean = false) = launch {
-    val path =
-      "/stories" +
-        (if (more && storyList.isNotEmpty()) "?before=${storyList.lastOrNull()?.optLong("id") ?: 0}" else "")
-    val next = api.list(path)
-    storyList = if (more) (storyList + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+  fun loadStories(more: Boolean = false) {
+    if (!pageGate("stories", more)) return
+    launch {
+      try {
+        val path =
+          "/stories" +
+            (if (more && storyList.isNotEmpty()) "?before=${storyList.lastOrNull()?.optLong("id") ?: 0}" else "")
+        val next = api.list(path)
+        storyList = if (more) (storyList + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+        pageDone("stories", next.size)
+      } finally {
+        pageLoading.remove("stories")
+      }
+    }
   }
 
   /**
@@ -643,13 +681,21 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
-  fun loadContacts(more: Boolean = false) = launch {
-    val next =
-      api.list(
-        "/contacts" +
-          (if (more && contacts.isNotEmpty()) "?after=${contacts.lastOrNull()?.optLong("id") ?: 0}" else "")
-      )
-    contacts = if (more) (contacts + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+  fun loadContacts(more: Boolean = false) {
+    if (!pageGate("contacts", more)) return
+    launch {
+      try {
+        val next =
+          api.list(
+            "/contacts" +
+              (if (more && contacts.isNotEmpty()) "?after=${contacts.lastOrNull()?.optLong("id") ?: 0}" else "")
+          )
+        contacts = if (more) (contacts + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
+        pageDone("contacts", next.size)
+      } finally {
+        pageLoading.remove("contacts")
+      }
+    }
   }
 
   fun addContact(identity: String) = launch {
