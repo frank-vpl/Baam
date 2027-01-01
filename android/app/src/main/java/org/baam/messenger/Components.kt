@@ -81,8 +81,8 @@ fun signalChipColors() =
 fun signalSwitchColors() =
   SwitchDefaults.colors(
     checkedThumbColor = Color.White,
-    checkedTrackColor = SignalBlue,
-    checkedBorderColor = SignalBlue,
+    checkedTrackColor = IosGreen,
+    checkedBorderColor = IosGreen,
   )
 
 @Composable
@@ -101,7 +101,7 @@ fun ConfirmDialog(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    shape = RoundedCornerShape(28.dp),
+    shape = RoundedCornerShape(24.dp),
     title = { Text(title, fontWeight = FontWeight.Bold) },
     text = { Text(text) },
     confirmButton = {
@@ -133,10 +133,10 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
     onClick = onClick,
     colors =
       IconButtonDefaults.filledIconButtonColors(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+        contentColor = SignalBlue,
       ),
-    modifier = Modifier.size(42.dp),
+    modifier = Modifier.size(40.dp),
   ) {
     Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(21.dp))
   }
