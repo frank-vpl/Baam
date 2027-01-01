@@ -84,11 +84,22 @@ export function MediaView({media,onExpand,onLoaded,onEnded,autoPlay}:{media:Medi
   },[media.id,session]);
   useEffect(()=>()=>{abort.current.abort();if(owned.current)URL.revokeObjectURL(owned.current);},[]);
   useEffect(()=>{if(url&&media.kind==='document'){const a=document.createElement('a');a.href=url;a.download=media.name;a.click();}},[url]);
+  // Download image/video/file/voice/music to the device. Uses the
+  // already-loaded blob when present, otherwise fetches it first.
+  async function download(){
+    try{
+      let href=url,revoke='';
+      if(!href){if(!session)return;const blob=await mediaBlob(session,media.id,new AbortController().signal);href=URL.createObjectURL(blob);revoke=href;}
+      const a=document.createElement('a');a.href=href;a.download=media.name||`baam-${media.id}`;document.body.appendChild(a);a.click();a.remove();
+      if(revoke)setTimeout(()=>URL.revokeObjectURL(revoke),4000);
+    }catch{setError(t('دانلود انجام نشد','Download failed'));}
+  }
   return <div ref={ref} className={`media-item media-${media.kind}`}>
     {media.kind==='image'&&url?<button className="image-button" aria-label={t('نمایش تصویر','View image')} onClick={()=>onExpand?.(url)}><img src={url} alt={media.name} loading="lazy" onLoad={onLoaded} onError={onLoaded}/></button>:
       (media.kind==='voice'||media.kind==='music')&&url?<audio src={url} controls preload="metadata"/>:
       media.kind==='video'&&url?<video controls={!autoPlay} autoPlay={autoPlay} muted={autoPlay} src={url} playsInline preload="metadata" onLoadedData={onLoaded} onCanPlay={onLoaded} onError={onLoaded} onEnded={onEnded}/>:
       <button className="file-card" onClick={()=>void load()} disabled={busy} type="button">{media.kind==='document'?<FileText size={28}/>:<Play size={24}/>}<span><strong dir="auto">{media.name}</strong><small>{error||size(media.size)}</small></span>{media.kind==='document'&&<Download size={18}/>}</button>}
     {media.kind==='image'&&error&&<button className="text-button" onClick={()=>void load()}>{error} · {t('تلاش مجدد','Retry')}</button>}
+    {!autoPlay&&<button type="button" className="media-download" aria-label={t('دانلود','Download')} title={t('دانلود','Download')} onClick={e=>{e.stopPropagation();void download();}}><Download size={16}/></button>}
   </div>;
 }
