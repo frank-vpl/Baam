@@ -13,6 +13,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -735,7 +736,9 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                   }
                 }
               }
-              LazyColumn(Modifier.weight(1f)) {
+              val chatListState = rememberLazyListState()
+              InfiniteScrollEffect(chatListState, vm.chats.size) { vm.loadMoreChats() }
+              LazyColumn(state = chatListState, modifier = Modifier.weight(1f)) {
                 if (search.isNotBlank()) {
                   items(vm.searchResults, key = { "search-${it.optLong("id")}" }) { c ->
                     ChatTile(vm, c) { vm.join(c.text("slug")) }
@@ -848,32 +851,17 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                       }
                     }
                   }
-                  if (vm.chats.isNotEmpty())
-                    item {
-                      TextButton(
-                        onClick = { vm.loadMoreChats() },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                      ) {
-                        Text("گفتگوهای بیشتر")
-                      }
-                    }
                 }
               }
             }
           1 -> StoriesScreen(vm)
           2 -> {
             LaunchedEffect(Unit) { vm.loadExplore() }
-            LazyColumn {
+            val exploreState = rememberLazyListState()
+            InfiniteScrollEffect(exploreState, vm.explore.size) { vm.loadExplore(true) }
+            LazyColumn(state = exploreState) {
               items(vm.explore, key = { it.optLong("id") }) { c ->
                 ChatTile(vm, c) { vm.join(c.text("slug")) }
-              }
-              item {
-                TextButton(
-                  onClick = { vm.loadExplore(true) },
-                  modifier = Modifier.padding(horizontal = 16.dp),
-                ) {
-                  Text("بیشتر")
-                }
               }
             }
           }
@@ -1080,7 +1068,9 @@ fun ContactsScreen(vm: MessengerViewModel) {
       }
     }
     Spacer(Modifier.height(8.dp))
-    LazyColumn {
+    val contactsState = rememberLazyListState()
+    InfiniteScrollEffect(contactsState, vm.contacts.size) { vm.loadContacts(true) }
+    LazyColumn(state = contactsState) {
       items(vm.contacts, key = { it.optLong("id") }) { u ->
         Row(
           Modifier.fillMaxWidth()
@@ -1111,7 +1101,6 @@ fun ContactsScreen(vm: MessengerViewModel) {
           color = MaterialTheme.colorScheme.outlineVariant,
         )
       }
-      item { TextButton(onClick = { vm.loadContacts(true) }) { Text("بیشتر") } }
     }
   }
   previewTarget?.let { u ->
