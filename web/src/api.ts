@@ -15,7 +15,30 @@ export async function request<T>(session:Pick<Session,'server'|'token'>,path:str
   if(!response.ok)throw new ApiError(response.status,data.error || `Request failed (${response.status})`);
   return data as T;
 }
-export function upload(session:Session,file:File,kind:string,purpose:string,onProgress:(value:number)=>void,signal:AbortSignal):Promise<Media> {
+
+// Compress images before upload: cap the long edge and re-encode at high
+// quality so photos/stories shrink a lot with no visible quality loss.
+// GIF (animation) and SVG are sent untouched; the original is kept whenever
+// re-encoding would not make the file smaller.
+export async function compressImage(file:File,purpose:string):Promise<File> {
+  if(!file.type.startsWith('image/')||file.type==='image/gif'||file.type==='image/svg+xml')return file;
+  try{
+    const bitmap=await createImageBitmap(file);
+    const maxDim=purpose==='avatar'?1024:purpose==='story'?1920:2560;
+    const scale=Math.min(1,maxDim/Math.max(bitmap.width,bitmap.height));
+    const width=Math.max(1,Math.round(bitmap.width*scale)),height=Math.max(1,Math.round(bitmap.height*scale));
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d');if(!ctx)return file;
+    ctx.drawImage(bitmap,0,0,width,height);bitmap.close();
+    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/webp',0.88))
+      ??await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',0.88));
+    if(!blob||blob.size>=file.size)return file;
+    const ext=blob.type==='image/webp'?'webp':'jpg';
+    return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:blob.type});
+  }catch{return file;}
+}
+export async function upload(session:Session,original:File,kind:string,purpose:string,onProgress:(value:number)=>void,signal:AbortSignal):Promise<Media> {
+  const file=kind==='image'||purpose==='avatar'?await compressImage(original,purpose):original;
   return new Promise((resolve,reject)=>{
     const xhr=new XMLHttpRequest(), uploadId=crypto.randomUUID();
     xhr.open('POST',`${session.server}/v1/media?kind=${encodeURIComponent(kind)}&purpose=${purpose}&upload_id=${uploadId}`);
