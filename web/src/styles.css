@@ -44,3 +44,34 @@ body{font-size:16px}.message-text{font-size:16px;line-height:1.9}.chat-row-title
   .modal{width:100%;max-width:100%;max-height:92dvh;overflow-y:auto;border-radius:26px 26px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom));animation:baam-sheet-up .28s cubic-bezier(.32,.72,.24,1)}
 }
 @media(prefers-reduced-motion:reduce){.message-menu,.modal{animation:none}}
+
+/* Story viewer: fullscreen like Android — segmented progress, circular
+   avatar, name/date, pause/views/delete, round close, tap zones. */
+.story-fullscreen{position:fixed;inset:0;z-index:90;background:#000;display:flex;align-items:center;justify-content:center}
+.story-stage{position:relative;width:min(100vw,calc(100dvh*9/16));height:100dvh;overflow:hidden;background:linear-gradient(180deg,#2f7bff 0%,#1c5fe0 45%,#0d3f9e 100%)}
+@media(min-width:761px){.story-stage{height:min(100dvh,calc(100vw*16/9));border-radius:0}}
+.story-stage .media-item,.story-stage .landscape{position:absolute;inset:0;width:100%;height:100%}
+.story-stage .media-item img,.story-stage .media-item video{width:100%;height:100%;object-fit:cover;display:block}
+.story-stage .text-story{position:absolute;inset:0;height:100%;background:linear-gradient(180deg,#2f7bff 0%,#1c5fe0 45%,#0d3f9e 100%);display:flex;align-items:center;justify-content:center;padding:110px 36px 60px}
+.story-stage .text-story p{color:#fff;font-size:clamp(26px,6vw,40px);line-height:1.8;text-align:center;font-weight:600;margin:0}
+.story-top{position:absolute;top:0;inset-inline:0;z-index:5;padding:calc(10px + env(safe-area-inset-top)) 14px 26px;background:linear-gradient(180deg,rgba(0,0,0,.38),transparent);color:#fff}
+.story-progress{position:static;display:flex;direction:ltr;gap:5px;margin-bottom:14px}
+.story-progress span{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.35);overflow:hidden}
+.story-progress span i{display:block;height:100%;width:0;background:#fff;border-radius:2px}
+.story-progress span.complete i{width:100%}
+.story-progress span.current i{animation:baam-story-progress 7s linear forwards}
+@keyframes baam-story-progress{from{width:0}to{width:100%}}
+.story-header{display:flex;align-items:center;gap:12px}
+.story-header .avatar{width:48px!important;height:48px!important;aspect-ratio:1;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid rgba(255,255,255,.85)}
+.story-header .avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.story-who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.story-who strong{font-size:17px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.story-who small{font-size:13px;color:rgba(255,255,255,.85)}
+.story-action{background:none;border:0;color:#fff;font-size:16px;padding:10px 6px;cursor:pointer;font-family:inherit}
+.story-views{display:inline-flex;align-items:center;gap:6px;color:#fff;font-size:15px;padding:10px 4px}
+.story-close{margin-inline-start:auto;width:48px;height:48px;border-radius:50%;border:0;background:rgba(8,32,84,.55);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.story-tap{position:absolute;top:0;bottom:0;width:32%;z-index:4;background:none;border:0;cursor:pointer;padding:0}
+.story-tap-start{inset-inline-start:0}
+.story-tap-end{inset-inline-end:0}
+.story-stage .story-caption{position:absolute;bottom:calc(26px + env(safe-area-inset-bottom));inset-inline:24px;z-index:3;color:#fff;text-align:center;font-size:18px;line-height:1.9;text-shadow:0 1px 14px rgba(0,0,0,.65);margin:0;padding:0}
+@media(prefers-reduced-motion:reduce){.story-progress span.current i{animation:none;width:100%}}

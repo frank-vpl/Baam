@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Bell, BellOff, Camera, Check, ChevronDown, Download, Globe2, Heart, Image, Info, LogOut, MessageCircle, Monitor, Moon, Plus, Search, Server, Settings2, ShieldCheck, Sparkles, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Bell, BellOff, Camera, Check, ChevronDown, Download, Eye, Globe2, Heart, Image, Info, LogOut, MessageCircle, Monitor, Moon, Plus, Search, Server, Settings2, ShieldCheck, Sparkles, Sun, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { Connection, Avatar, Badge, Empty, IconButton, Landscape, MediaView, Modal, Spinner, useText } from './ui';
 import { upload } from './api';
 import type { Chat, Message, Story, User } from './types';
