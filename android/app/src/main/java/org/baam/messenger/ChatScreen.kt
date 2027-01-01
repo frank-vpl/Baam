@@ -1936,14 +1936,11 @@ fun MessageActions(
         onDismiss()
       }
     "report" ->
-      ConfirmDialog(
-        title = "گزارش این پیام؟",
-        text = "این پیام برای بررسی به مدیران فرستاده می‌شود.",
-        confirmLabel = "ارسال گزارش",
-        danger = false,
+      ReportDialog(
+        title = "گزارش این پیام",
         onDismiss = { confirm = null },
-      ) {
-        vm.messageAction(m, "report")
+      ) { category, reason ->
+        vm.messageAction(m, "report", category, reason)
         onDismiss()
       }
   }

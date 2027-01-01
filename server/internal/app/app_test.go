@@ -435,7 +435,8 @@ func TestReportReasonEncryptionAndAccess(t *testing.T) {
 	h := setup(t)
 	cid := h.direct()
 	message := h.send(cid, "report-message-01", "content")
-	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "message", "target_id": message, "reason": "گزارش خصوصی"}, 201)
+	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "message", "target_id": message, "category": "spam", "reason": "گزارش خصوصی"}, 201)
+	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "message", "target_id": message, "category": "bogus", "reason": "x"}, 400)
 	h.call(h.two, "GET", "/admin/reports", nil, 403)
 	var stored Report
 	if e := h.a.DB.First(&stored).Error; e != nil {
@@ -444,9 +445,15 @@ func TestReportReasonEncryptionAndAccess(t *testing.T) {
 	if strings.Contains(stored.Reason, "گزارش") || h.a.unseal(stored.Reason) != "گزارش خصوصی" {
 		t.Fatal("report stored as plaintext")
 	}
+	raw := h.call(h.owner, "GET", "/admin/reports", nil, 200)
+	for _, want := range []string{`"category":"spam"`, `"detail"`, `"content"`, `"reporter"`, `"target_user"`, `"conversation"`} {
+		if !bytes.Contains(raw, []byte(want)) {
+			t.Fatalf("admin report detail missing %s: %s", want, raw)
+		}
+	}
 	var reports []Report
-	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/reports", nil, 200), &reports)
-	if len(reports) != 1 || reports[0].Reason != "گزارش خصوصی" {
+	_ = json.Unmarshal(raw, &reports)
+	if len(reports) != 1 || reports[0].Reason != "گزارش خصوصی" || reports[0].Category != "spam" {
 		t.Fatal("admin cannot read report")
 	}
 	// Delete one report: gone for good, target untouched, second delete 404,

@@ -352,6 +352,14 @@ func (a *App) canSeeMedia(u User, m Media) bool {
 	if m.OwnerID == u.ID {
 		return true
 	}
+	// Moderators reviewing a report can open the reported message media.
+	if a.allowed(u, "admin.reports") {
+		var n int64
+		check(a.DB.Model(&Report{}).Where("target_type = ? AND target_id IN (?)", "message", a.DB.Model(&Attachment{}).Select("message_id").Where("media_id = ?", m.ID)).Count(&n).Error)
+		if n > 0 {
+			return true
+		}
+	}
 	var n int64
 	if m.Purpose == "avatar" {
 		check(a.DB.Model(&User{}).Where("avatar_id = ?", m.ID).Count(&n).Error)

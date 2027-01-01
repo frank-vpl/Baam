@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -159,6 +160,41 @@ func (a *App) storyViewers(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	respond(w, 200, out)
 }
+var reportCategories = []string{"spam", "harassment", "sexual", "violence", "scam", "copyright", "other"}
+
+func (a *App) reportSnapshot(u User, targetType string, targetID uint64) map[string]any {
+	detail := map[string]any{"target_type": targetType, "target_id": targetID}
+	switch targetType {
+	case "message":
+		m := a.messageFor(u, targetID)
+		detail["message"] = a.messageView(m, u)
+		var c Conversation
+		if a.DB.First(&c, m.ConversationID).Error == nil {
+			detail["conversation"] = c
+		}
+		var sender User
+		if a.DB.First(&sender, m.SenderID).Error == nil {
+			detail["target_user"] = sender
+		}
+	case "conversation":
+		c, _ := a.member(u, targetID)
+		detail["conversation"] = c
+		var owner User
+		if a.DB.First(&owner, c.OwnerID).Error == nil {
+			detail["target_user"] = owner
+		}
+	case "user":
+		var p User
+		if a.DB.First(&p, targetID).Error != nil {
+			fail(404, "user not found")
+		}
+		detail["target_user"] = p
+	default:
+		fail(400, "invalid target type")
+	}
+	return detail
+}
+
 func (a *App) report(w http.ResponseWriter, r *http.Request, u User) {
 	if !a.rate("report:"+jsonString(u.ID), 10, time.Hour) {
 		fail(429, "report limit exceeded")
@@ -166,27 +202,28 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u User) {
 	var b struct {
 		TargetType string `json:"target_type"`
 		TargetID   uint64 `json:"target_id"`
+		Category   string
 		Reason     string
 	}
 	decode(r, &b)
-	if !validName(b.Reason, 2000) {
+	if b.Category == "" {
+		b.Category = "other"
+	}
+	if !contains(reportCategories, b.Category) {
+		fail(400, "invalid report category")
+	}
+	b.Reason = strings.TrimSpace(b.Reason)
+	if b.Reason == "" && b.Category == "other" {
 		fail(400, "invalid reason")
 	}
-	switch b.TargetType {
-	case "message":
-		a.messageFor(u, b.TargetID)
-	case "conversation":
-		a.member(u, b.TargetID)
-	case "user":
-		var p User
-		if a.DB.First(&p, b.TargetID).Error != nil {
-			fail(404, "user not found")
-		}
-	default:
-		fail(400, "invalid target type")
+	if b.Reason != "" && !validName(b.Reason, 2000) {
+		fail(400, "invalid reason")
 	}
-	v := Report{UserID: u.ID, TargetType: b.TargetType, TargetID: b.TargetID, Reason: a.seal(b.Reason)}
+	detail := a.reportSnapshot(u, b.TargetType, b.TargetID)
+	raw, _ := json.Marshal(detail)
+	v := Report{UserID: u.ID, TargetType: b.TargetType, TargetID: b.TargetID, Category: b.Category, Reason: a.seal(b.Reason), Snapshot: a.seal(string(raw))}
 	check(a.DB.Create(&v).Error)
+	v.Reason = b.Reason
 	respond(w, 201, v)
 }
 func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User) {
@@ -486,10 +523,64 @@ func (a *App) reports(w http.ResponseWriter, r *http.Request, u User) {
 		q = q.Where("id < ?", v)
 	}
 	check(q.Find(&xs).Error)
+	out := []any{}
 	for i := range xs {
-		xs[i].Reason = a.unseal(xs[i].Reason)
+		rep := xs[i]
+		rep.Reason = a.unseal(rep.Reason)
+		if rep.Category == "" {
+			rep.Category = "other"
+		}
+		item := map[string]any{
+			"id": rep.ID, "user_id": rep.UserID, "target_type": rep.TargetType,
+			"target_id": rep.TargetID, "category": rep.Category, "reason": rep.Reason,
+			"closed": rep.Closed, "status": rep.Status, "created_at": rep.CreatedAt,
+		}
+		var reporter User
+		if a.DB.First(&reporter, rep.UserID).Error == nil {
+			item["reporter"] = reporter
+		}
+		var detail map[string]any
+		if rep.Snapshot != "" {
+			_ = json.Unmarshal([]byte(a.unseal(rep.Snapshot)), &detail)
+		}
+		if detail == nil {
+			// Legacy reports have no snapshot: build the detail live so the
+			// admin still sees the content, media and target user.
+			detail = map[string]any{"target_type": rep.TargetType, "target_id": rep.TargetID}
+			switch rep.TargetType {
+			case "message":
+				var m Message
+				if a.DB.First(&m, rep.TargetID).Error == nil {
+					detail["message"] = a.messageView(m, u)
+					var c Conversation
+					if a.DB.First(&c, m.ConversationID).Error == nil {
+						detail["conversation"] = c
+					}
+					var sender User
+					if a.DB.First(&sender, m.SenderID).Error == nil {
+						detail["target_user"] = sender
+					}
+				}
+			case "user":
+				var p User
+				if a.DB.First(&p, rep.TargetID).Error == nil {
+					detail["target_user"] = p
+				}
+			case "conversation":
+				var c Conversation
+				if a.DB.First(&c, rep.TargetID).Error == nil {
+					detail["conversation"] = c
+					var owner User
+					if a.DB.First(&owner, c.OwnerID).Error == nil {
+						detail["target_user"] = owner
+					}
+				}
+			}
+		}
+		item["detail"] = detail
+		out = append(out, item)
 	}
-	respond(w, 200, xs)
+	respond(w, 200, out)
 }
 func (a *App) applyReport(rep Report, status string) {
 	if status == "approved" {

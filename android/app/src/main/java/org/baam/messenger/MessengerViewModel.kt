@@ -495,7 +495,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     refreshLists()
   }
 
-  fun messageAction(m: JSONObject, action: String) = launch {
+  fun messageAction(m: JSONObject, action: String, category: String = "other", reason: String = "") = launch {
     val mid = m.optLong("id")
     if (mid <= 0) return@launch
     val cid = selected?.optLong("id") ?: 0
@@ -523,7 +523,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         api.call(
           "POST",
           "/reports",
-          obj("target_type" to "message", "target_id" to mid, "reason" to "گزارش محتوای نامناسب"),
+          obj("target_type" to "message", "target_id" to mid, "category" to category, "reason" to reason),
         )
         error = "گزارش با موفقیت ارسال شد ✓"
       }

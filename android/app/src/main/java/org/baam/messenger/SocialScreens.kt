@@ -387,7 +387,7 @@ fun StoryViewer(
             Text(if (paused) "ادامه" else "توقف", color = Color.White)
           }
           if (story.optLong("user_id") == vm.userId) {
-            TextButton(onClick = { paused = true; viewersLoading = viewers.isEmpty(); showViewers = true }) {
+            TextButton(onClick = { paused = true; showViewers = true }) {
               Icon(
                 painterResource(R.drawable.ic_eye),
                 contentDescription = "بینندگان استوری",
@@ -1008,18 +1008,15 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       }
     }
   if (reportConfirm && peer != null)
-    ConfirmDialog(
-      title = "گزارش این کاربر؟",
-      text = "«${peer.text("name")}» برای بررسی به مدیران فرستاده می‌شود.",
-      confirmLabel = "ارسال گزارش",
-      danger = false,
+    ReportDialog(
+      title = "گزارش «${peer.text("name")}»",
       onDismiss = { reportConfirm = false },
-    ) {
+    ) { category, reason ->
       vm.launch {
         vm.api.call(
           "POST",
           "/reports",
-          obj("target_type" to "user", "target_id" to peer.optLong("id"), "reason" to "گزارش کاربر از اطلاعات گفتگو"),
+          obj("target_type" to "user", "target_id" to peer.optLong("id"), "category" to category, "reason" to reason),
         )
         vm.error = "گزارش با موفقیت ارسال شد ✓"
       }

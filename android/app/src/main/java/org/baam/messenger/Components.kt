@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -278,6 +280,83 @@ fun DateSeparator(raw: String) {
       )
     }
   }
+}
+
+
+val reportCategories =
+  listOf(
+    "spam" to "اسپم و تبلیغات",
+    "harassment" to "آزار و توهین",
+    "sexual" to "محتوای جنسی",
+    "violence" to "خشونت و تهدید",
+    "scam" to "کلاهبرداری",
+    "copyright" to "نقض کپی‌رایت",
+    "other" to "سایر",
+  )
+
+fun reportCategoryLabel(key: String) =
+  reportCategories.firstOrNull { it.first == key }?.second ?: "سایر"
+
+/** Report form: pick a category and optionally write a custom message. */
+@Composable
+fun ReportDialog(
+  title: String,
+  onDismiss: () -> Unit,
+  onSubmit: (String, String) -> Unit,
+) {
+  var category by remember { mutableStateOf("") }
+  var reason by remember { mutableStateOf("") }
+  val valid = category.isNotBlank() && (category != "other" || reason.isNotBlank())
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = { Text(title, fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          "دسته‌بندی گزارش را انتخاب کن؛ اگر خواستی پیام دلخواه هم بنویس.",
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        reportCategories.chunked(2).forEach { row ->
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { (key, label) ->
+              FilterChip(
+                selected = category == key,
+                onClick = { category = key },
+                label = { Text(label) },
+                colors = signalChipColors(),
+                modifier = Modifier.weight(1f),
+              )
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+          }
+        }
+        OutlinedTextField(
+          value = reason,
+          onValueChange = { reason = it },
+          label = { Text(if (category == "other") "پیام دلخواه (الزامی)" else "پیام دلخواه (اختیاری)") },
+          placeholder = { Text("توضیح بیشتری برای مدیران…") },
+          minLines = 2,
+          maxLines = 5,
+          shape = RoundedCornerShape(18.dp),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onSubmit(category, reason.trim()); onDismiss() },
+        enabled = valid,
+        shape = RoundedCornerShape(20.dp),
+        colors = signalButtonColors(),
+      ) { Text("ارسال گزارش") }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+  )
 }
 
 /**

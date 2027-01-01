@@ -1,5 +1,8 @@
 package org.baam.messenger
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +16,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -32,13 +44,52 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "reports" to "گزارش‌ها",
       )
       .filter { permissions.optBoolean("*") || permissions.optBoolean("admin.${it.first}") }
+  val icons =
+    mapOf(
+      "users" to "👥", "roles" to "🛡️", "settings" to "🎛️",
+      "retention" to "🧹", "explore" to "🧭", "reports" to "🚩",
+    )
   Column(Modifier.fillMaxSize()) {
-    Header("پنل مدیریت", onBack)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-      sections.forEachIndexed { i, p ->
-        FilterChip(tab == i, { tab = i }, label = { Text(p.second) }, colors = signalChipColors())
+    Surface(
+      shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp),
+      shadowElevation = 6.dp,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(
+        Modifier.background(
+            Brush.linearGradient(listOf(SignalBlue, Color(0xFF123B73), Color(0xFF5E35B1)))
+          )
+          .padding(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text("پنل مدیریت", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+            Text("مدیریت کاربران، نقش‌ها، محدودیت‌ها و گزارش‌ها", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodyMedium)
+          }
+          FilledIconButton(
+            onClick = onBack,
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White),
+          ) { Text("←", style = MaterialTheme.typography.titleLarge) }
+        }
       }
     }
+    Spacer(Modifier.height(12.dp))
+    Row(
+      Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      sections.forEachIndexed { i, p ->
+        FilterChip(
+          tab == i,
+          { tab = i },
+          label = { Text("${icons[p.first].orEmpty()} ${p.second}", fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
+          colors = signalChipColors(),
+          shape = RoundedCornerShape(999.dp),
+        )
+      }
+    }
+    Spacer(Modifier.height(6.dp))
     Box(Modifier.weight(1f)) {
       when (sections.getOrNull(tab)?.first) {
         "users" -> AdminUsers(vm)
@@ -850,6 +901,210 @@ fun StorageSettings(vm: MessengerViewModel) {
 
 
 @Composable
+fun AdminUserCard(vm: MessengerViewModel, title: String, user: JSONObject?) {
+  if (user == null) return
+  Surface(
+    shape = RoundedCornerShape(22.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(title, style = MaterialTheme.typography.labelLarge, color = SignalBlue, fontWeight = FontWeight.Bold)
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Avatar(vm, user.text("name"), user.optLong("avatar_id"), 52)
+        Column(Modifier.weight(1f)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(user.text("name").ifBlank { "بدون نام" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Badge(user.text("badge"))
+          }
+          UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+          if (user.text("email").isNotBlank())
+            Text(user.text("email"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      if (user.text("bio").isNotBlank()) Text("بیو: ${user.text("bio")}", style = MaterialTheme.typography.bodyMedium)
+      Text(
+        "شناسه ${user.optLong("id")} · نقش ${user.optLong("role_id")}" +
+          (if (user.optBoolean("banned")) " · مسدود" else "") +
+          (if (user.text("created_at").isNotBlank()) " · عضویت ${user.text("created_at").take(10)}" else ""),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@Composable
+fun AdminReportDetail(
+  vm: MessengerViewModel,
+  rep: JSONObject,
+  onDismiss: () -> Unit,
+  onAction: (String) -> Unit,
+  onDelete: () -> Unit,
+) {
+  val detail = rep.optJSONObject("detail") ?: JSONObject()
+  val message = detail.optJSONObject("message")
+  val conversation = detail.optJSONObject("conversation")
+  val targetUser = detail.optJSONObject("target_user") ?: message?.optJSONObject("sender")
+  var viewing by remember { mutableStateOf<JSONObject?>(null) }
+  var pendingDownload by remember { mutableStateOf<JSONObject?>(null) }
+  val downloader =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+      val media = pendingDownload
+      pendingDownload = null
+      if (uri != null && media != null) vm.startDownload(media, uri)
+    }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("جزئیات گزارش #${rep.optLong("id")}", fontWeight = FontWeight.ExtraBold)
+        Text(
+          "${reportCategoryLabel(rep.text("category"))} · ${rep.text("created_at").take(16).replace('T', ' ')}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    },
+    text = {
+      Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        if (rep.text("reason").isNotBlank())
+          Surface(shape = RoundedCornerShape(20.dp), color = SignalBlue.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("پیام گزارش‌دهنده", style = MaterialTheme.typography.labelLarge, color = SignalBlue, fontWeight = FontWeight.Bold)
+              Text(rep.text("reason"), style = MaterialTheme.typography.bodyLarge)
+            }
+          }
+        AdminUserCard(vm, "گزارش‌دهنده", rep.optJSONObject("reporter"))
+        AdminUserCard(vm, "کاربر گزارش‌شده", targetUser)
+        if (conversation != null)
+          Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("گفتگو", style = MaterialTheme.typography.labelLarge, color = SignalBlue, fontWeight = FontWeight.Bold)
+              Text(
+                conversation.text("title").ifBlank { "گفتگوی خصوصی" } +
+                  " · " +
+                  when (conversation.text("kind")) {
+                    "channel" -> "کانال"
+                    "group" -> "گروه"
+                    else -> "خصوصی"
+                  },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+              val slug = conversation.text("slug")
+              if (slug.isNotBlank()) UsernameText(slug, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (conversation.text("bio").isNotBlank()) Text(conversation.text("bio"))
+              Text("شناسه گفتگو ${conversation.optLong("id")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        if (message != null) {
+          Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text("محتوای گزارش‌شده", style = MaterialTheme.typography.labelLarge, color = SignalBlue, fontWeight = FontWeight.Bold)
+              Text(
+                "پیام #${message.optLong("id")} · ${message.text("kind")} · ${message.text("created_at").take(16).replace('T', ' ')}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (message.text("body").isNotBlank())
+                Text(message.text("body"), style = MaterialTheme.typography.bodyLarge)
+              if (message.text("caption").isNotBlank())
+                Text(message.text("caption"), style = MaterialTheme.typography.bodyMedium)
+              message.optJSONObject("poll")?.let { poll ->
+                Text("📊 ${poll.text("question")}", fontWeight = FontWeight.Bold)
+                poll.optJSONArray("options")?.let { options ->
+                  for (i in 0 until options.length()) Text("• ${options.optString(i)}")
+                }
+              }
+              message.optJSONArray("media")?.objects()?.forEach { media ->
+                val kind = media.text("kind")
+                when (kind) {
+                  "image" ->
+                    AsyncImage(
+                      ImageRequest.Builder(LocalContext.current)
+                        .data(vm.api.mediaUrl(media.optLong("id")))
+                        .addHeader("Authorization", "Bearer " + vm.api.store.token)
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .build(),
+                      contentDescription = media.text("name"),
+                      contentScale = ContentScale.Crop,
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .height(220.dp)
+                          .clip(RoundedCornerShape(18.dp))
+                          .clickable { viewing = media },
+                    )
+                  "video", "voice", "music" -> InlinePlayer(vm, media)
+                  else ->
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                      Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                      ) {
+                        Text("📎", style = MaterialTheme.typography.headlineSmall)
+                        Column(Modifier.weight(1f)) {
+                          Text(media.text("name").ifBlank { "فایل" }, fontWeight = FontWeight.Bold, maxLines = 1)
+                          Text(
+                            "${media.text("mime")} · ${media.optLong("size") / 1024} KB",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                        TextButton(
+                          onClick = {
+                            pendingDownload = media
+                            downloader.launch(media.text("name").ifBlank { "file" })
+                          }
+                        ) { Text("دانلود") }
+                      }
+                    }
+                }
+                if (media.text("name").isNotBlank() && kind != "document")
+                  Text(media.text("name"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+              }
+              if (message.text("body").isBlank() && message.text("caption").isBlank() &&
+                (message.optJSONArray("media")?.length() ?: 0) == 0 && message.optJSONObject("poll") == null)
+                Text("محتوای این پیام دیگر در دسترس نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!rep.optBoolean("closed")) {
+          Button(onClick = { onAction("approved") }, colors = signalButtonColors(), shape = RoundedCornerShape(18.dp)) { Text("تأیید") }
+          OutlinedButton(onClick = { onAction("rejected") }, shape = RoundedCornerShape(18.dp)) { Text("رد") }
+        }
+        OutlinedButton(
+          onClick = onDelete,
+          shape = RoundedCornerShape(18.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) { Text("حذف") }
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
+  viewing?.let { media ->
+    ImageViewerDialog(
+      vm,
+      media,
+      onDownload = {
+        pendingDownload = it
+        downloader.launch(it.text("name").ifBlank { "image" })
+      },
+    ) { viewing = null }
+  }
+}
+
+@Composable
 fun AdminReports(vm: MessengerViewModel) {
   var reports by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
   var end by remember { mutableStateOf(false) }
@@ -857,6 +1112,7 @@ fun AdminReports(vm: MessengerViewModel) {
   var confirmAll by remember { mutableStateOf<String?>(null) }
   var confirmDelete by remember { mutableStateOf<JSONObject?>(null) }
   var confirmClear by remember { mutableStateOf(false) }
+  var selected by remember { mutableStateOf<JSONObject?>(null) }
   fun load(reset: Boolean = false) {
     if (loading || (end && !reset)) return
     loading = true
@@ -864,7 +1120,7 @@ fun AdminReports(vm: MessengerViewModel) {
       try {
         val before = if (reset) 0 else reports.lastOrNull()?.optLong("id") ?: 0
         val page = vm.api.list("/admin/reports?limit=30" + if (before > 0) "&before=$before" else "")
-        reports = if (reset) page else reports + page
+        reports = if (reset) page else (reports + page).distinctBy { it.optLong("id") }
         end = page.size < 30
       } finally {
         loading = false
@@ -873,79 +1129,135 @@ fun AdminReports(vm: MessengerViewModel) {
   }
   LaunchedEffect(Unit) { load(true) }
   val pending = reports.filter { !it.optBoolean("closed") }
-  Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Text("گزارش‌های در انتظار: ${pending.size}", style = MaterialTheme.typography.titleMedium)
-    Text(
-      "تأیید گزارش یعنی اقدام: پیام گزارش‌شده حذف و کاربر گزارش‌شده مسدود می‌شود. رد یعنی بدون اقدام بسته می‌شود.",
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+  Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(shape = RoundedCornerShape(28.dp), shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+      Row(
+        Modifier.background(Brush.linearGradient(listOf(Color(0xFFFF7A59), Color(0xFFD81B60), Color(0xFF5E35B1))))
+          .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Text("🚩", style = MaterialTheme.typography.displaySmall)
+        Column(Modifier.weight(1f)) {
+          Text("گزارش‌ها", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+          Text(
+            "${pending.size} گزارش در انتظار بررسی · روی هر گزارش بزن تا محتوا و اطلاعات کاربر را ببینی",
+            color = Color.White.copy(alpha = 0.88f),
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      Button(onClick = { confirmAll = "approved" }, enabled = pending.isNotEmpty(), colors = signalButtonColors()) {
+      Button(onClick = { confirmAll = "approved" }, enabled = pending.isNotEmpty(), colors = signalButtonColors(), shape = RoundedCornerShape(18.dp)) {
         Text("تأیید همه")
       }
-      OutlinedButton(onClick = { confirmAll = "rejected" }, enabled = pending.isNotEmpty()) { Text("رد همه") }
+      OutlinedButton(onClick = { confirmAll = "rejected" }, enabled = pending.isNotEmpty(), shape = RoundedCornerShape(18.dp)) { Text("رد همه") }
       OutlinedButton(
         onClick = { confirmClear = true },
         enabled = reports.isNotEmpty(),
+        shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
       ) { Text("پاکسازی همه") }
     }
+    if (loading && reports.isEmpty())
+      Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = SignalBlue)
+      }
+    else if (reports.isEmpty())
+      Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+        Text("🎉 گزارشی وجود ندارد", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
     val state = rememberLazyListState()
     LaunchedEffect(state) {
       snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
         .collect { if (it >= reports.size - 5) load() }
     }
-    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      items(reports) { rep ->
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-          Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+      items(reports, key = { it.optLong("id") }) { rep ->
+        val detail = rep.optJSONObject("detail") ?: JSONObject()
+        val targetUser = detail.optJSONObject("target_user")
+        val reporter = rep.optJSONObject("reporter")
+        val statusText =
+          when {
+            rep.text("status") == "approved" -> "تأیید شده ✓"
+            rep.text("status") == "rejected" -> "رد شده"
+            rep.optBoolean("closed") -> "بسته شده"
+            else -> "در انتظار بررسی"
+          }
+        Surface(
+          shape = RoundedCornerShape(26.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shadowElevation = 2.dp,
+          modifier = Modifier.fillMaxWidth().clickable { selected = rep },
+        ) {
+          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Surface(shape = RoundedCornerShape(999.dp), color = SignalBlue.copy(alpha = 0.14f)) {
+                Text(
+                  reportCategoryLabel(rep.text("category")),
+                  color = SignalBlue,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (rep.optBoolean("closed")) MaterialTheme.colorScheme.surface else Color(0xFFFF9800).copy(alpha = 0.18f),
+              ) {
+                Text(
+                  statusText,
+                  color = if (rep.optBoolean("closed")) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFE65100),
+                  style = MaterialTheme.typography.labelMedium,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+              Spacer(Modifier.weight(1f))
+              Text("#${rep.optLong("id")}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
             Text(
-              (if (rep.text("target_type") == "message") "پیام" else "کاربر") + " #${rep.optLong("target_id")}",
-              style = MaterialTheme.typography.titleSmall,
+              (if (rep.text("target_type") == "message") "💬 پیام" else if (rep.text("target_type") == "conversation") "👥 گفتگو" else "👤 کاربر") +
+                " #${rep.optLong("target_id")}" +
+                (targetUser?.text("name")?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
             )
-            Text(rep.text("reason"), style = MaterialTheme.typography.bodyMedium)
+            if (rep.text("reason").isNotBlank())
+              Text(rep.text("reason"), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             Text(
-              when {
-                rep.text("status") == "approved" -> "تأیید شده ✓"
-                rep.text("status") == "rejected" -> "رد شده"
-                rep.optBoolean("closed") -> "بسته شده"
-                else -> "در انتظار بررسی"
-              },
-              style = MaterialTheme.typography.labelMedium,
+              "گزارش‌دهنده: ${reporter?.text("name").orEmpty().ifBlank { "نامشخص" }} · ${rep.text("created_at").take(16).replace('T', ' ')}",
+              style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              if (!rep.optBoolean("closed")) {
-                Button(
-                  onClick = {
-                    vm.launch {
-                      vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "approved"))
-                      vm.error = "گزارش تأیید شد ✓"
-                      load(true)
-                    }
-                  },
-                  colors = signalButtonColors(),
-                ) { Text("تأیید") }
-                OutlinedButton(
-                  onClick = {
-                    vm.launch {
-                      vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "rejected"))
-                      vm.error = "گزارش رد شد ✓"
-                      load(true)
-                    }
-                  },
-                ) { Text("رد") }
-              }
-              OutlinedButton(
-                onClick = { confirmDelete = rep },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-              ) { Text("حذف گزارش") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text("مشاهده محتوا و اطلاعات", color = SignalBlue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+              Spacer(Modifier.weight(1f))
+              Text("‹", color = SignalBlue, style = MaterialTheme.typography.headlineSmall)
             }
           }
         }
       }
     }
+  }
+  selected?.let { rep ->
+    AdminReportDetail(
+      vm,
+      rep,
+      onDismiss = { selected = null },
+      onAction = { status ->
+        vm.launch {
+          vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to status))
+          vm.error = if (status == "approved") "گزارش تأیید شد ✓" else "گزارش رد شد ✓"
+          selected = null
+          load(true)
+        }
+      },
+      onDelete = {
+        selected = null
+        confirmDelete = rep
+      },
+    )
   }
   confirmAll?.let { status ->
     ConfirmDialog(
