@@ -525,6 +525,7 @@ func (a *App) conversationViews(cs []Conversation, u User) []Conversation {
 		if me, ok := mine[c.ID]; ok {
 			c.MyPermissions = me.Permissions
 			c.Muted = me.Muted
+			c.ReadID = me.ReadID
 			c.SoundMuted = me.SoundMuted
 			c.Pinned = me.PinnedAt != nil
 			c.PinnedAt = me.PinnedAt
