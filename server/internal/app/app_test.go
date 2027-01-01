@@ -431,6 +431,26 @@ func TestAttachmentCountForwardAccessAndRange(t *testing.T) {
 	h.call(h.three, "GET", fmt.Sprintf("/media/%d", ids[0]), nil, 200)
 }
 
+func TestCORSAllowAllOrigins(t *testing.T) {
+	h := setup(t)
+	r := httptest.NewRequest("OPTIONS", "/v1/auth/login", nil)
+	r.Header.Set("Origin", "https://example.com")
+	r.Header.Set("Access-Control-Request-Method", "POST")
+	r.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+	w := httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("preflight: %d %q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+	r = httptest.NewRequest("GET", "/healthz", nil)
+	r.Header.Set("Origin", "https://another.example")
+	w = httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatal("healthz missing CORS header")
+	}
+}
+
 func TestReportReasonEncryptionAndAccess(t *testing.T) {
 	h := setup(t)
 	cid := h.direct()

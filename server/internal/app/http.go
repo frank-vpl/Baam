@@ -140,7 +140,25 @@ func (a *App) Handler() http.Handler {
 		check(q.Find(&xs).Error)
 		respond(w, 200, xs)
 	})
-	return m
+	return cors(m)
+}
+
+// cors allows every web origin ("*") so browser clients on any domain can
+// call the API with a Bearer token. Preflight requests are answered here.
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, X-Requested-With")
+		h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Content-Disposition")
+		h.Set("Access-Control-Max-Age", "86400")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 func (a *App) authSlot(r *http.Request) func() {
 	if !a.rate("auth:"+a.ip(r), 15, time.Minute) {
