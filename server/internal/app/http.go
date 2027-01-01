@@ -219,6 +219,13 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, u)
 }
 func (a *App) conversationView(c Conversation, u User) Conversation {
+	c.CanPost = c.Kind != "channel" || c.OwnerID == u.ID
+	if !c.CanPost {
+		var m Member
+		if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&m).Error == nil {
+			c.CanPost = perms(m.Permissions)["post"]
+		}
+	}
 	if c.Kind == "direct" {
 		var other Member
 		if a.DB.Where("conversation_id = ? AND user_id <> ?", c.ID, u.ID).First(&other).Error == nil {
@@ -501,7 +508,7 @@ func (a *App) join(w http.ResponseWriter, r *http.Request, u User) {
 		fail(403, "join unavailable")
 	}
 	check(a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&Member{ConversationID: c.ID, UserID: u.ID, Permissions: "{}"}).Error)
-	respond(w, 200, c)
+	respond(w, 200, a.conversationView(c, u))
 }
 func (a *App) search(w http.ResponseWriter, r *http.Request, u User) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
@@ -514,6 +521,9 @@ func (a *App) search(w http.ResponseWriter, r *http.Request, u User) {
 		query = query.Where("id < ?", v)
 	}
 	check(query.Find(&cs).Error)
+	for i := range cs {
+		cs[i] = a.conversationView(cs[i], u)
+	}
 	respond(w, 200, cs)
 }
 func (a *App) explore(w http.ResponseWriter, r *http.Request, u User) {
@@ -523,6 +533,9 @@ func (a *App) explore(w http.ResponseWriter, r *http.Request, u User) {
 		q = q.Where("id < ?", v)
 	}
 	check(q.Find(&cs).Error)
+	for i := range cs {
+		cs[i] = a.conversationView(cs[i], u)
+	}
 	respond(w, 200, cs)
 }
 
