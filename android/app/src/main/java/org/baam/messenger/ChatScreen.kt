@@ -165,7 +165,11 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           vm.typing.isNotBlank() -> vm.typing
           chat?.text("kind") == "channel" -> "کانال · ${chat.text("slug")}"
           chat?.text("kind") == "group" -> "گروه · ${chat.text("slug")}"
-          else -> if (vm.connected) "متصل" else "در حال اتصال…"
+          else ->
+            presenceLabel(
+              chat?.optBoolean("peer_online") ?: false,
+              chat?.text("peer_last_seen_at").orEmpty(),
+            )
         },
       vm = vm,
       avatarName = chat?.text("title").orEmpty(),
