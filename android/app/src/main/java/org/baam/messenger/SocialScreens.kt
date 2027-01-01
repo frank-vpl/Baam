@@ -34,20 +34,7 @@ fun StoriesScreen(vm: MessengerViewModel) {
     }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-      if (uri != null)
-        vm.launch {
-          val type = vm.api.context.contentResolver.getType(uri).orEmpty()
-          val kind = if (type.startsWith("video/")) "video" else "image"
-          val media = vm.api.upload(uri, kind, "story")
-          vm.api.call(
-            "POST",
-            "/stories",
-            obj("media_id" to media.optLong("id"), "caption" to caption, "audience" to audience),
-          )
-          vm.storyList = vm.api.list("/stories")
-          caption = ""
-          vm.error = "استوری منتشر شد"
-        }
+      if (uri != null) vm.publishStory(uri, caption, audience) { caption = "" }
     }
   LaunchedEffect(Unit) { vm.loadStories() }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -120,6 +107,50 @@ fun StoriesScreen(vm: MessengerViewModel) {
         modifier = Modifier.padding(vertical = 12.dp),
       )
     Field(caption, { caption = it }, "متن یا کپشن استوری")
+    vm.uploads.forEach { upload ->
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+              "در حال آپلود استوری: ${upload.name}",
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              "${(upload.progress * 100).toInt()}٪",
+              style = MaterialTheme.typography.labelSmall,
+              color = SignalBlue,
+            )
+          }
+          LinearProgressIndicator(
+            progress = { upload.progress },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+            color = SignalBlue,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+          )
+        }
+        FilledIconButton(
+          onClick = { vm.cancelUpload(upload.id) },
+          colors =
+            IconButtonDefaults.filledIconButtonColors(
+              containerColor = Color(0xFFC62828),
+              contentColor = Color.White,
+            ),
+          modifier = Modifier.size(38.dp),
+        ) {
+          Icon(
+            painterResource(R.drawable.ic_close),
+            contentDescription = "لغو آپلود استوری",
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
+    }
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
