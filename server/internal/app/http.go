@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -67,6 +68,7 @@ func (a *App) Handler() http.Handler {
 	route("POST", "/messages/{id}/poll/close", a.closePoll)
 	route("POST", "/conversations/{id}/read", a.markRead)
 	route("GET", "/conversations/{id}/pins", a.pins)
+	route("PUT", "/conversations/{id}/pin", a.pinConversation)
 	route("POST", "/media", a.upload)
 	route("DELETE", "/media/by-upload/{upload}", a.cancelUpload)
 	route("DELETE", "/media/{id}", a.deleteMedia)
@@ -117,6 +119,10 @@ func (a *App) Handler() http.Handler {
 	route("PATCH", "/admin/reports/{id}", a.closeReport)
 	route("PATCH", "/admin/conversations/{id}", a.adminConversation)
 	route("GET", "/admin/conversations", a.adminConversationSearch)
+	route("GET", "/admin/forced-channel", a.forcedChannel)
+	route("PUT", "/admin/forced-channel", a.setForcedChannel)
+	route("GET", "/admin/storage", a.getStorageSetting)
+	route("PUT", "/admin/storage", a.putStorageSetting)
 	route("GET", "/admin/audit", func(w http.ResponseWriter, r *http.Request, u User) {
 		a.require(u, "admin.settings")
 		var xs []Audit
@@ -152,7 +158,18 @@ func (a *App) register(w http.ResponseWriter, r *http.Request, _ User) {
 		fail(400, "invalid registration; password requires at least 10 characters")
 	}
 	u := User{Email: b.Email, Username: b.Username, Name: b.Name, Password: hashPassword(b.Password), RoleID: 2, AllowInvites: true}
-	if e := a.DB.Create(&u).Error; e != nil {
+	if e := a.DB.Transaction(func(tx *gorm.DB) error {
+		if e := tx.Create(&u).Error; e != nil {
+			return e
+		}
+		if cid := forcedChannelID(tx); cid > 0 {
+			var c Conversation
+			if tx.Where("id = ? AND kind = ?", cid, "channel").First(&c).Error == nil {
+				return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Member{ConversationID: cid, UserID: u.ID, Permissions: "{}"}).Error
+			}
+		}
+		return nil
+	}); e != nil {
 		fail(409, "email or username unavailable")
 	}
 	a.newSession(w, u)
@@ -233,6 +250,8 @@ func (a *App) conversationView(c Conversation, u User) Conversation {
 	var me Member
 	if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&me).Error == nil {
 		c.MyPermissions = me.Permissions
+		c.Pinned = me.PinnedAt != nil
+		c.PinnedAt = me.PinnedAt
 		if !c.CanPost {
 			c.CanPost = perms(me.Permissions)["post"]
 		}
@@ -265,9 +284,10 @@ func (a *App) conversationView(c Conversation, u User) Conversation {
 }
 func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
 	var cs []Conversation
-	q := a.DB.Where("id IN (?)", a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ?", u.ID)).Order("id DESC").Limit(limit(r))
+	q := a.DB.Joins("JOIN members ON members.conversation_id = conversations.id AND members.user_id = ?", u.ID).
+		Order("members.pinned_at IS NULL ASC, members.pinned_at DESC, conversations.id DESC").Limit(limit(r))
 	if v := cursor(r, "before"); v > 0 {
-		q = q.Where("id < ?", v)
+		q = q.Where("conversations.id < ? AND members.pinned_at IS NULL", v)
 	}
 	check(q.Find(&cs).Error)
 	for i := range cs {
@@ -401,6 +421,11 @@ func (a *App) deleteConversation(w http.ResponseWriter, r *http.Request, u User)
 		}
 		for _, model := range []any{&Member{}, &Invitation{}, &Pin{}, &Notification{}} {
 			if e := tx.Delete(model, "conversation_id = ?", c.ID).Error; e != nil {
+				return e
+			}
+		}
+		if forcedChannelID(tx) == c.ID {
+			if e := tx.Model(&Setting{}).Where("id = ?", 2).Update("value", `{"conversation_id":0}`).Error; e != nil {
 				return e
 			}
 		}
@@ -585,4 +610,42 @@ func (a *App) availability(w http.ResponseWriter, r *http.Request, _ User) {
 		fail(400, "invalid target type")
 	}
 	respond(w, 200, map[string]any{"available": count == 0, "valid": true})
+}
+
+func (a *App) pinConversation(w http.ResponseWriter, r *http.Request, u User) {
+	c, _ := a.member(u, id(r))
+	var b struct{ Pinned bool }
+	decode(r, &b)
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		var me Member
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&me).Error; e != nil {
+			return e
+		}
+		if b.Pinned && me.PinnedAt == nil {
+			var n int64
+			if e := tx.Model(&Member{}).Where("user_id = ? AND pinned_at IS NOT NULL", u.ID).Count(&n).Error; e != nil {
+				return e
+			}
+			if n >= 5 {
+				return APIError{409, "pin limit reached"}
+			}
+			now := time.Now()
+			me.PinnedAt = &now
+		} else if !b.Pinned {
+			me.PinnedAt = nil
+		}
+		return tx.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).Update("pinned_at", me.PinnedAt).Error
+	}))
+	respond(w, 200, a.conversationView(c, u))
+}
+func forcedChannelID(db *gorm.DB) uint64 {
+	var s Setting
+	if db.First(&s, 2).Error != nil {
+		return 0
+	}
+	var v struct {
+		ConversationID uint64 `json:"conversation_id"`
+	}
+	_ = json.Unmarshal([]byte(s.Value), &v)
+	return v.ConversationID
 }
