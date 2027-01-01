@@ -143,6 +143,27 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 }
 
 /** آنلاین / آخرین بازدید امروز ۱۴:۳۰ / دیروز / تاریخ, device timezone. */
+/** Reaction palette; admins may restrict a group/channel to a subset,
+ *  including the rude ones at the end. */
+val ReactionPalette =
+  listOf(
+    "❤", "👍", "👎", "😂", "😮", "😢", "😡", "🔥", "🎉", "👏", "🙏", "😍",
+    "🤔", "👀", "💯", "🫡", "😴", "🤯", "🥳", "😎", "🤝", "✌️", "🫶", "💔",
+    "🖕", "🤬", "💩", "🤡", "🐷", "🍆", "🖕🏻", "👊",
+  )
+
+fun allowedReactions(chat: JSONObject?): List<String> {
+  val raw = chat?.text("allowed_reactions").orEmpty()
+  if (raw.isBlank()) return ReactionPalette
+  val parsed =
+    runCatching {
+        val a = org.json.JSONArray(raw)
+        (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+      }
+      .getOrDefault(emptyList())
+  return parsed.ifEmpty { ReactionPalette }
+}
+
 /** Infinite scroll: auto-load the next page near the end of a lazy list. */
 @Composable
 fun InfiniteScrollEffect(state: LazyListState, itemCount: Int, onLoadMore: () -> Unit) {
