@@ -960,7 +960,7 @@ fun MessageBubble(
                 modifier = Modifier.clickable { vm.reactEmoji(m, r.text("emoji")) },
               ) {
                 Text(
-                  r.text("emoji") + " " + r.optInt("count"),
+                  r.text("emoji") + " " + compactCount(r.optLong("count")),
                   style = MaterialTheme.typography.labelMedium,
                   color = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface,
                   modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1605,6 +1605,7 @@ fun ActionRow(icon: Int, label: String, danger: Boolean = false, onClick: () -> 
   }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun MessageActions(
   vm: MessengerViewModel,
@@ -1647,6 +1648,31 @@ fun MessageActions(
     },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
+        // Multi-emoji reaction picker (admin-restricted set when set).
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(bottom = 10.dp),
+        ) {
+          allowedReactions(chat).forEach { emoji ->
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              shadowElevation = 2.dp,
+              modifier =
+                Modifier.clickable {
+                  vm.reactEmoji(m, emoji)
+                  onDismiss()
+                },
+            ) {
+              Text(
+                emoji,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
+          }
+        }
         if (
           chat?.text("kind") != "channel" || chat.optBoolean("can_post") || isOwner
         )
