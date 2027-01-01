@@ -107,10 +107,10 @@ fun StoriesScreen(vm: MessengerViewModel) {
               Badge(author?.text("badge").orEmpty())
             }
             story.optJSONObject("media")?.let {
-              MediaTile(vm, it) { m ->
+              MediaTile(vm, it, onDownload = { m ->
                 download = m
                 downloader.launch(m.text("name"))
-              }
+              })
             }
             Text(story.text("caption"))
             Text(
