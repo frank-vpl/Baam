@@ -542,6 +542,29 @@ func (a *App) bulkReports(w http.ResponseWriter, r *http.Request, u User) {
 	a.audit(u, "report.bulk."+b.Status, uint64(len(reps)))
 	respond(w, 200, map[string]any{"ok": true, "count": len(reps)})
 }
+// deleteReport permanently removes one report (no action on its target).
+func (a *App) deleteReport(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.reports")
+	res := a.DB.Delete(&Report{}, "id = ?", id(r))
+	check(res.Error)
+	if res.RowsAffected == 0 {
+		fail(404, "report not found")
+	}
+	a.audit(u, "report.delete", id(r))
+	respond(w, 200, map[string]bool{"ok": true})
+}
+
+// clearReports permanently removes every report (cleanup), without acting
+// on any reported message or user.
+func (a *App) clearReports(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.reports")
+	var count int64
+	check(a.DB.Model(&Report{}).Count(&count).Error)
+	check(a.DB.Where("1 = 1").Delete(&Report{}).Error)
+	a.audit(u, "report.clear", uint64(count))
+	respond(w, 200, map[string]any{"ok": true, "count": count})
+}
+
 // adminConversationSearch finds groups/channels by title, slug or id so the
 // admin explore tab can search first and then edit badge/explore.
 func (a *App) adminConversationSearch(w http.ResponseWriter, r *http.Request, u User) {
