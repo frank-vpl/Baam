@@ -522,15 +522,18 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               )
               Badge(if (direct) peer?.text("badge").orEmpty() else c.text("badge"))
             }
-            Text(
-              when {
-                direct && peer != null -> "@${peer.text("username")}"
-                c.text("slug").isNotBlank() -> "@${c.text("slug")}"
-                else -> if (kind == "channel") "کانال" else "گروه"
-              },
-              color = SignalBlue,
-              style = MaterialTheme.typography.bodyMedium,
-            )
+            when {
+              direct && peer != null ->
+                UsernameText(peer.text("username"), style = MaterialTheme.typography.bodyMedium)
+              c.text("slug").isNotBlank() ->
+                UsernameText(c.text("slug"), style = MaterialTheme.typography.bodyMedium)
+              else ->
+                Text(
+                  if (kind == "channel") "کانال" else "گروه",
+                  color = SignalBlue,
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (direct && peer != null) {
               Text(
                 presenceLabel(peer.optBoolean("online"), peer.text("last_seen_at")),
@@ -686,14 +689,11 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               }
             },
             supportingContent = {
-              Text(
-                "@${user.text("username")}" +
-                  when {
-                    isMemberOwner -> " · مالک"
-                    isAdminMember -> " · مدیر"
-                    else -> ""
-                  }
-              )
+              Column {
+                UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (isMemberOwner || isAdminMember)
+                  Text(if (isMemberOwner) "مالک" else "مدیر", style = MaterialTheme.typography.bodySmall)
+              }
             },
             leadingContent = { Avatar(vm, user.text("name"), user.optLong("avatar_id")) },
             trailingContent = {
@@ -831,7 +831,19 @@ fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.width(110.dp),
     )
-    Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    Text(
+      value,
+      style =
+        if (value.startsWith("@"))
+          MaterialTheme.typography.bodyMedium.copy(
+            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Left,
+          )
+        else MaterialTheme.typography.bodyMedium,
+      textAlign =
+        if (value.startsWith("@")) androidx.compose.ui.text.style.TextAlign.Left else null,
+      modifier = Modifier.weight(1f),
+    )
     if (onClick != null)
       Icon(
         painterResource(R.drawable.ic_copy),
