@@ -11,6 +11,7 @@ type User struct {
 	RoleID       uint64    `json:"role_id"`
 	AvatarID     *uint64   `json:"avatar_id"`
 	Badge        string    `gorm:"size:12" json:"badge"`
+	Bio          string    `gorm:"size:200" json:"bio"`
 	Banned       bool      `json:"banned"`
 	AllowInvites bool      `json:"allow_invites"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -43,6 +44,10 @@ type Conversation struct {
 	// CanPost is transient: whether the requesting user may post here
 	// (channels are broadcast-only for plain members).
 	CanPost bool `gorm:"-" json:"can_post"`
+	// Transient per-requester fields for the chat list / access UI.
+	MyPermissions string `gorm:"-" json:"my_permissions"`
+	UnreadCount   int64  `gorm:"-" json:"unread_count"`
+	LastMessage   any    `gorm:"-" json:"last_message,omitempty"`
 }
 type Member struct {
 	ConversationID uint64    `gorm:"primaryKey" json:"conversation_id"`
