@@ -194,6 +194,7 @@ func (a *App) adminUser(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	decode(r, &b)
 	target := id(r)
+	invalidate := false
 	check(a.DB.Transaction(func(tx *gorm.DB) error {
 		var guard Setting
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&guard, 1).Error; e != nil {
@@ -256,14 +257,23 @@ func (a *App) adminUser(w http.ResponseWriter, r *http.Request, u User) {
 		if e := tx.Model(&v).Updates(values).Error; e != nil {
 			return e
 		}
-		if b.Password != "" || b.RoleID != nil || b.Banned != nil || b.Email != nil {
+		// Only real credential/role/ban changes end sessions. Editing name,
+		// username or badge (or re-saving unchanged email/role/ban values,
+		// which the admin dialog always sends) must keep the user logged in.
+		invalidate = b.Password != "" ||
+			(b.RoleID != nil && *b.RoleID != v.RoleID) ||
+			(b.Banned != nil && *b.Banned && !v.Banned) ||
+			(b.Email != nil && normalizeIdentity(*b.Email) != v.Email)
+		if invalidate {
 			if e := tx.Delete(&Session{}, "user_id = ?", v.ID).Error; e != nil {
 				return e
 			}
 		}
 		return tx.Create(&Audit{ActorID: u.ID, Action: "user.update", TargetID: v.ID}).Error
 	}))
-	a.Hub.Disconnect(target)
+	if invalidate {
+		a.Hub.Disconnect(target)
+	}
 	var v User
 	check(a.DB.First(&v, target).Error)
 	respond(w, 200, v)
