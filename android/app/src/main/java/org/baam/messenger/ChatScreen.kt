@@ -80,7 +80,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
       val media = pendingDownload
-      if (uri != null && media != null) vm.launch { vm.api.download(media, uri) }
+      if (uri != null && media != null) vm.startDownload(media, uri)
       pendingDownload = null
     }
   val picker =
@@ -1101,7 +1101,50 @@ fun MediaTile(
         }
       }
   }
-  if (media.text("kind") != "document")
+  val progress = vm.downloads[mediaId]
+  if (progress != null) {
+    Row(
+      Modifier.padding(vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+          progress = { progress },
+          modifier = Modifier.size(40.dp),
+          color = contentColor,
+          trackColor = contentColor.copy(alpha = 0.25f),
+          strokeWidth = 4.dp,
+        )
+        Text(
+          "${(progress * 100).toInt()}٪",
+          style = MaterialTheme.typography.labelSmall,
+          color = contentColor,
+        )
+      }
+      LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)),
+        color = contentColor,
+        trackColor = contentColor.copy(alpha = 0.25f),
+      )
+      FilledIconButton(
+        onClick = { vm.cancelDownload(mediaId) },
+        colors =
+          IconButtonDefaults.filledIconButtonColors(
+            containerColor = Color(0xFFC62828),
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.size(38.dp),
+      ) {
+        Icon(
+          painterResource(R.drawable.ic_close),
+          contentDescription = "لغو دانلود",
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  } else if (media.text("kind") != "document")
     TextButton(onClick = { onDownload(media) }) {
       Icon(
         painterResource(R.drawable.ic_download),
