@@ -27,9 +27,9 @@ function worker(){
   const caches={open:async()=>({addAll:async urls=>{for(const url of urls)assert.ok(!url.startsWith('/v1/'));}}),keys:async()=>['baam-shell-old','another-app-data'],delete:async key=>deleted.push(key),match:async url=>cached.get(url)};
   return readFile('dist/sw.js','utf8').then(source=>{vm.runInNewContext(source,{self,caches,URL,Response,fetch:async()=>{throw new TypeError('offline');}});return{listeners,deleted,get skipped(){return skipped;},get claimed(){return claimed;}};});
 }
-test('production worker precaches only the app shell and waits for update consent',async()=>{
+test('production worker precaches only the app shell and activates updates immediately',async()=>{
   const w=await worker();let promise;
-  w.listeners.install({waitUntil:p=>promise=p});await promise;assert.equal(w.skipped,false);
+  w.listeners.install({waitUntil:p=>promise=p});await promise;assert.equal(w.skipped,true);
   w.listeners.activate({waitUntil:p=>promise=p});await promise;
   assert.deepEqual(w.deleted,['baam-shell-old']);assert.equal(w.claimed,true);
   w.listeners.message({data:{type:'SKIP_WAITING'}});assert.equal(w.skipped,true);
