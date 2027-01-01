@@ -178,6 +178,14 @@ func TestInvitationsPrivacyAndChannelPermissions(t *testing.T) {
 	if !bytes.Contains(h.call(h.two, "GET", "/conversations", nil, 200), []byte(`"can_post":true`)) {
 		t.Fatal("channel admin with post permission must see can_post=true")
 	}
+	list := h.call(h.one, "GET", "/conversations", nil, 200)
+	if !bytes.Contains(list, []byte(`"unread_count":1`)) || !bytes.Contains(list, []byte("allowed")) {
+		t.Fatalf("chat list must carry unread_count and last_message preview: %s", list)
+	}
+	h.call(h.two, "PATCH", "/me", map[string]any{"bio": "سلام بام"}, 200)
+	if !bytes.Contains(h.call(h.one, "GET", "/users/lookup?identity=bob", nil, 200), []byte("سلام بام")) {
+		t.Fatal("bio must be visible on public user")
+	}
 	h.call(h.two, "PATCH", fmt.Sprintf("%s/members/%d", path, h.users[1].ID), map[string]any{"permissions": map[string]bool{"manage_admins": true}}, 403)
 	h.call(h.one, "PATCH", path, map[string]any{"visibility": "public"}, 200)
 	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", cid), map[string]any{"explore": true, "badge": "pink"}, 200)
