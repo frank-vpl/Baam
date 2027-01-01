@@ -343,7 +343,7 @@ fun AuthScreen(vm: MessengerViewModel) {
             parsed.path.orEmpty().trim('/').isEmpty()
         )
           null
-        else "آدرس باید HTTPS و بدون مسیر باشد؛ مثل https://app.ccloudtvapp.com"
+        else "آدرس باید HTTPS و بدون مسیر باشد؛ مثل https://api.baamapp.org"
       }
     }
   val emailError =

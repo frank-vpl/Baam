@@ -90,7 +90,18 @@ class SessionStore(context: Context) {
     }
 
   var server: String
-    get() = (prefs.getString("server", BuildConfig.DEFAULT_SERVER) ?: BuildConfig.DEFAULT_SERVER).trimEnd('/')
+    get() {
+      val stored =
+        (prefs.getString("server", BuildConfig.DEFAULT_SERVER) ?: BuildConfig.DEFAULT_SERVER)
+          .trimEnd('/')
+      // The official server moved: migrate installs that saved the old domain.
+      // The database (and therefore existing tokens) moved with it.
+      if (stored == "https://app.ccloudtvapp.com" && BuildConfig.DEFAULT_SERVER != stored) {
+        prefs.edit().putString("server", BuildConfig.DEFAULT_SERVER).apply()
+        return BuildConfig.DEFAULT_SERVER.trimEnd('/')
+      }
+      return stored
+    }
     set(value) {
       val parsed = Uri.parse(value.trim())
       require(
