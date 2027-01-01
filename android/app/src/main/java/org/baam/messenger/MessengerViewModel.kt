@@ -326,12 +326,14 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         pins = pins.filterNot { it.optLong("id") == mid }
       }
       "react" -> toggleHeart(m)
-      "report" ->
+      "report" -> {
         api.call(
           "POST",
           "/reports",
           obj("target_type" to "message", "target_id" to mid, "reason" to "گزارش محتوای نامناسب"),
         )
+        error = "گزارش با موفقیت ارسال شد ✓"
+      }
     }
     // Best-effort pin sync only; never let it fail the action itself.
     if (cid > 0 && (action == "pin" || action == "unpin") && selected?.optLong("id") == cid)
