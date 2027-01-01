@@ -584,7 +584,12 @@ fun AdminExplore(vm: MessengerViewModel) {
     }
   }
   LaunchedEffect(Unit) { search() }
-  Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  Column(
+    Modifier.fillMaxSize()
+      .then(if (selected != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+      .padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
     Text("اکسپلور و تیک‌ها", style = MaterialTheme.typography.titleLarge)
     Text(
       "اول گروه یا کانال را جستجو کن، بعد تیک و نمایش در اکسپلور را ویرایش کن.",
@@ -701,7 +706,7 @@ fun AdminExplore(vm: MessengerViewModel) {
           colors = signalButtonColors(),
           modifier = Modifier.weight(1f).height(52.dp),
         ) {
-          Text("ذخیره")
+          Text("ذخیره تنظیمات")
         }
         OutlinedButton(
           onClick = { selected = null },
