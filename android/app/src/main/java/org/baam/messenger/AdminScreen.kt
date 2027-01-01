@@ -374,6 +374,8 @@ fun AdminSettings(vm: MessengerViewModel) {
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    ForcedChannelSettings(vm)
+    StorageSettings(vm)
     Text("سقف‌های عمومی", style = MaterialTheme.typography.titleLarge)
     listOf(
         "text" to "طول متن",
@@ -652,4 +654,168 @@ fun AdminExplore(vm: MessengerViewModel) {
         search()
       }
     }
+}
+
+
+@Composable
+fun ForcedChannelSettings(vm: MessengerViewModel) {
+  var current by remember { mutableStateOf<JSONObject?>(null) }
+  var query by remember { mutableStateOf("") }
+  var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  fun load() {
+    vm.launch {
+      val r = vm.api.json("GET", "/admin/forced-channel")
+      current = r.optJSONObject("conversation")
+    }
+  }
+  LaunchedEffect(Unit) { load() }
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Text("عضویت اجباری کانال", style = MaterialTheme.typography.titleLarge)
+    Text(
+      if (current != null)
+        "کانال فعلی: ${current!!.text("title")} · @${current!!.text("slug")} — کاربران تازه بعد از ثبت‌نام خودکار عضو می‌شوند."
+      else "کانالی تعیین نشده است؛ کاربران تازه خودکار عضو کانالی نمی‌شوند.",
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Box(Modifier.weight(1f)) { Field(query, { query = it }, "جستجوی کانال؛ عنوان، آیدی یا شناسه") }
+      Button(
+        onClick = {
+          vm.launch {
+            results =
+              vm.api
+                .list("/admin/conversations?q=${android.net.Uri.encode(query.trim())}")
+                .filter { it.text("kind") == "channel" }
+          }
+        },
+        colors = signalButtonColors(),
+      ) { Text("جستجو") }
+    }
+    results.forEach { c ->
+      ListItem(
+        headlineContent = { Text(c.text("title")) },
+        supportingContent = { Text("کانال · @${c.text("slug")} · شناسه ${c.optLong("id")}") },
+        trailingContent = {
+          TextButton(
+            onClick = {
+              vm.launch {
+                vm.api.call("PUT", "/admin/forced-channel", obj("conversation_id" to c.optLong("id")))
+                vm.error = "کانال عضویت اجباری با موفقیت تعیین شد ✓"
+                results = emptyList()
+                load()
+              }
+            }
+          ) { Text("تعیین") }
+        },
+      )
+    }
+    if (current != null)
+      OutlinedButton(
+        onClick = {
+          vm.launch {
+            vm.api.call("PUT", "/admin/forced-channel", obj("conversation_id" to 0))
+            vm.error = "عضویت اجباری کانال برداشته شد ✓"
+            load()
+          }
+        }
+      ) { Text("برداشتن عضویت اجباری") }
+  }
+}
+
+
+@Composable
+fun StorageSettings(vm: MessengerViewModel) {
+  var type by remember { mutableStateOf("local") }
+  var host by remember { mutableStateOf("") }
+  var port by remember { mutableStateOf("21") }
+  var username by remember { mutableStateOf("") }
+  var password by remember { mutableStateOf("") }
+  var directory by remember { mutableStateOf("") }
+  var useTls by remember { mutableStateOf(false) }
+  var endpoint by remember { mutableStateOf("https://s3.amazonaws.com") }
+  var region by remember { mutableStateOf("us-east-1") }
+  var bucket by remember { mutableStateOf("") }
+  var accessKey by remember { mutableStateOf("") }
+  var secretKey by remember { mutableStateOf("") }
+  var prefix by remember { mutableStateOf("") }
+  var pathStyle by remember { mutableStateOf(false) }
+  var secretSet by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    vm.launch {
+      val d = vm.api.json("GET", "/admin/storage")
+      type = d.text("type").ifBlank { "local" }
+      host = d.text("host"); port = d.optInt("port", 21).toString()
+      username = d.text("username"); directory = d.text("directory")
+      useTls = d.optBoolean("use_tls")
+      endpoint = d.text("endpoint").ifBlank { "https://s3.amazonaws.com" }
+      region = d.text("region").ifBlank { "us-east-1" }
+      bucket = d.text("bucket"); accessKey = d.text("access_key")
+      prefix = d.text("prefix"); pathStyle = d.optBoolean("path_style")
+      secretSet = d.optBoolean("password_set") || d.optBoolean("secret_key_set")
+    }
+  }
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Text("ذخیره‌سازی فایل‌ها", style = MaterialTheme.typography.titleLarge)
+    Text(
+      "فقط فایل‌های جدید روی بک‌اند انتخابی ذخیره می‌شوند؛ فایل‌های قبلی از جای قبلی خوانده می‌شوند. رمزها رمزگذاری‌شده روی سرور نگه داشته می‌شوند و نمایش داده نمی‌شوند.",
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      listOf("local" to "سرور مجازی (VPS)", "ftp" to "FTP", "s3" to "S3").forEach { (k, title) ->
+        FilterChip(type == k, { type = k }, label = { Text(title) }, colors = signalChipColors())
+      }
+    }
+    if (type == "ftp") {
+      Field(host, { host = it }, "هاست FTP")
+      Field(port, { port = it }, "پورت")
+      Field(username, { username = it }, "نام کاربری FTP")
+      OutlinedTextField(
+        password, { password = it },
+        label = { Text(if (secretSet) "رمز FTP؛ خالی = بدون تغییر" else "رمز FTP") },
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Field(directory, { directory = it }, "پوشه روی FTP؛ اختیاری")
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(useTls, { useTls = it }, colors = signalSwitchColors())
+        Text("FTPS (TLS صریح)")
+      }
+    }
+    if (type == "s3") {
+      Field(endpoint, { endpoint = it }, "Endpoint ‏S3")
+      Field(region, { region = it }, "Region")
+      Field(bucket, { bucket = it }, "Bucket")
+      Field(accessKey, { accessKey = it }, "Access Key")
+      OutlinedTextField(
+        secretKey, { secretKey = it },
+        label = { Text(if (secretSet) "Secret Key؛ خالی = بدون تغییر" else "Secret Key") },
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Field(prefix, { prefix = it }, "Prefix؛ اختیاری")
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(pathStyle, { pathStyle = it }, colors = signalSwitchColors())
+        Text("Path-style (سازگار با MinIO و مشابه)")
+      }
+    }
+    Button(
+      onClick = {
+        vm.launch {
+          vm.api.call(
+            "PUT", "/admin/storage",
+            obj(
+              "type" to type, "host" to host, "port" to (port.toIntOrNull() ?: 21),
+              "username" to username, "password" to password, "directory" to directory,
+              "use_tls" to useTls, "endpoint" to endpoint, "region" to region,
+              "bucket" to bucket, "access_key" to accessKey, "secret_key" to secretKey,
+              "prefix" to prefix, "path_style" to pathStyle,
+            ),
+          )
+          password = ""; secretKey = ""
+          vm.error = "ذخیره‌سازی با موفقیت آزمایش و ذخیره شد ✓"
+        }
+      },
+      colors = signalButtonColors(),
+    ) { Text("آزمایش اتصال و ذخیره") }
+  }
 }
