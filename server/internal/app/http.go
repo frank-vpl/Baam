@@ -96,6 +96,8 @@ func (a *App) Handler() http.Handler {
 	route("GET", "/stories", a.stories)
 	route("POST", "/stories", a.createStory)
 	route("DELETE", "/stories/{id}", a.deleteStory)
+	route("POST", "/stories/{id}/view", a.viewStory)
+	route("GET", "/stories/{id}/viewers", a.storyViewers)
 	route("POST", "/reports", a.report)
 	route("GET", "/notifications", a.notifications)
 	route("PUT", "/devices/{device}", a.registerDevice)
