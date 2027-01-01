@@ -99,6 +99,32 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
   async function install(){if(installed){notice(t('بام روی دستگاه شما نصب شده است','Baam is already installed on this device'));return;}if(installEvent){await installEvent.prompt();const choice=await installEvent.userChoice;if(choice.outcome==='accepted')setInstallEvent(null);}else setModal('install');}
   async function logout(){if(!confirm(t('از حساب خارج می‌شوی؟ پیش‌نویس‌ها و پیام‌های در صف این دستگاه پاک می‌شوند.','Sign out? Drafts and queued messages on this device will be cleared.')))return;try{if(session)await m.call('/auth/logout','POST',{});}catch{/* Local sign-out remains possible offline. */}await m.erase();onSignedOut();}
   function select(chatId:number){m.setSelected(chatId);setView('chats');setMobileChat(true);}
+  // Deep links: https://web.baamapp.org/@username opens that profile;
+  // a group/channel slug opens the conversation (joining public ones).
+  const deepLinkDone=useRef('');
+  useEffect(()=>{
+    if(!session||!m.synced)return;
+    const match=location.pathname.match(/^\/@([a-z][a-z0-9_]{2,31})\/?$/i);
+    if(!match||deepLinkDone.current===match[1])return;
+    deepLinkDone.current=match[1];
+    const slug=match[1].toLowerCase();
+    void (async()=>{
+      try{const user=await m.call<User>(`/users/lookup?identity=${encodeURIComponent(slug)}`);if(user?.id){setProfileUser(user);return;}}catch{/* not a user */}
+      const existing=dataRef.current.chats.find(c=>c.slug===slug);
+      if(existing){select(existing.id);return;}
+      try{
+        const found=await m.call<Chat[]>(`/search?q=${encodeURIComponent(slug)}&limit=100`);
+        const target=(found??[]).find(c=>c.slug===slug);
+        if(target){
+          if(confirm(t(`به «${target.title}» بپیوندی؟`,`Join “${target.title}”?`))){
+            await m.call('/conversations/join','POST',{slug});await m.sync(true);select(target.id);
+          }else setView('explore');
+          return;
+        }
+      }catch(e){m.error(e);return;}
+      notice(t('این آیدی پیدا نشد','That username was not found'));
+    })();
+  },[session,m.synced]);
   // From a viewer's profile: close the overlays and open (or create) the
   // direct chat with that person.
   function openDirect(user:User){setProfileUser(null);setReactionTarget(null);setStoryIndex(-1);if(!user.username)return;void m.newChat({kind:'direct',identity:user.username}).then(chat=>select(chat.id)).catch(m.error);}
