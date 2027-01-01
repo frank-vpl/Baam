@@ -224,6 +224,9 @@ func (a *App) Migrate() error {
 		if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Setting{ID: 1, Value: jsonString(defaults())}).Error; e != nil {
 			return e
 		}
+		if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Setting{ID: 2, Value: `{"conversation_id":0}`}).Error; e != nil {
+			return e
+		}
 		if tx.Dialector.Name() == "postgres" {
 			return tx.Exec("SELECT setval(pg_get_serial_sequence('roles','id'), GREATEST((SELECT COALESCE(MAX(id),2) FROM roles),2), true)").Error
 		}
