@@ -254,9 +254,9 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u User) {
 func (a *App) adminUsers(w http.ResponseWriter, r *http.Request, u User) {
 	a.require(u, "admin.users")
 	q := a.DB.Order("id DESC").Limit(limit(r))
-	s := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	s := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))), "@")
 	if s != "" {
-		q = q.Where("LOWER(email) LIKE ? OR username LIKE ? OR LOWER(name) LIKE ?", "%"+s+"%", "%"+s+"%", "%"+s+"%")
+		q = q.Where("LOWER(email) LIKE ? OR LOWER(username) LIKE ? OR LOWER(name) LIKE ?", "%"+s+"%", "%"+s+"%", "%"+s+"%")
 	}
 	if v := cursor(r, "before"); v > 0 {
 		q = q.Where("id < ?", v)

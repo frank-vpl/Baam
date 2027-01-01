@@ -46,27 +46,28 @@ export function Settings({m,theme,setTheme,lang,setLang,onInstall,onConnect,onLo
 }
 
 export function StoryViewer({stories,index,onClose,m,onMessage}:{stories:Story[];index:number;onClose:()=>void;m:Messenger;onMessage?:(user:User)=>void}) {
-  const [current,setCurrent]=useState(index),[paused,setPaused]=useState(false),[viewersOpen,setViewersOpen]=useState(false),[profileUser,setProfileUser]=useState<User|null>(null),t=useText(),session=useContext(Connection),story=stories[current];
+  const [current,setCurrent]=useState(index),[paused,setPaused]=useState(false),[mediaLoaded,setMediaLoaded]=useState(false),[viewersOpen,setViewersOpen]=useState(false),[profileUser,setProfileUser]=useState<User|null>(null),t=useText(),session=useContext(Connection),story=stories[current];
   // The viewers list / a viewer's profile sits over the story: auto-advance
   // and the story's own Escape pause while either is open (the modal
   // handles Escape for itself, returning here instead of closing the story).
   const overlay=viewersOpen||!!profileUser;
-  useEffect(()=>{setViewersOpen(false);setProfileUser(null);},[story?.id]);
+  useEffect(()=>{setViewersOpen(false);setProfileUser(null);setMediaLoaded(false);},[story?.id]);
   useEffect(()=>{if(session&&story&&story.user_id!==m.data.user.id)void m.call(`/stories/${story.id}/view`,'POST').catch(()=>{});},[story?.id]);
   useEffect(()=>{const h=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!overlay)onClose();};document.addEventListener('keydown',h);const old=document.body.style.overflow;document.body.style.overflow='hidden';return ()=>{document.removeEventListener('keydown',h);document.body.style.overflow=old;};},[onClose,overlay]);
   const next=()=>{if(current<stories.length-1)setCurrent(current+1);else onClose();};
   const previous=()=>{if(current>0)setCurrent(current-1);};
-  useEffect(()=>{if(paused||overlay||!story||story.kind==='video')return;const id=setTimeout(next,5000);return ()=>clearTimeout(id);},[current,paused,overlay,story?.id]);
+  const needsLoad=!!story&&story.kind!=='text'&&story.kind!=='landscape'&&!!story.media?.id;
+  useEffect(()=>{if(paused||overlay||!story||story.kind==='video'||(needsLoad&&!mediaLoaded))return;const id=setTimeout(next,5000);return ()=>clearTimeout(id);},[current,paused,overlay,story?.id,mediaLoaded]);
   if(!story)return null;
   const own=story.user_id===m.data.user.id;
   const when=new Date(story.created_at);
   const stamp=Number.isNaN(when.getTime())?'':`${when.getFullYear()}-${String(when.getMonth()+1).padStart(2,'0')}-${String(when.getDate()).padStart(2,'0')} ${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`;
   return <div className="story-fullscreen" role="dialog" aria-modal="true" aria-label={story.author.name}><div className="story-stage">
-    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView media={story.media}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
+    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView media={story.media} autoPlay={story.kind==='video'} onLoaded={()=>setMediaLoaded(true)} onEnded={()=>{if(!paused&&!overlay)next();}}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
     {story.kind!=='text'&&story.caption&&<p className="story-caption" dir="auto">{story.caption}</p>}
     <button type="button" className="story-tap story-tap-start" aria-label={t('قبلی','Previous')} onClick={previous}/>
     <button type="button" className="story-tap story-tap-end" aria-label={t('بعدی','Next')} onClick={next}/>
-    <div className="story-top"><div className="story-progress">{stories.map((_,i)=><span key={i} className={i<current?'complete':i===current?'current':''}><i key={`${story.id}-${i}`} style={{animationPlayState:paused||overlay?'paused':'running'}}/></span>)}</div>
+    <div className="story-top"><div className="story-progress">{stories.map((_,i)=><span key={i} className={i<current?'complete':i===current?'current':''}><i key={`${story.id}-${i}`} style={{animationPlayState:paused||overlay||(needsLoad&&!mediaLoaded)?'paused':'running'}}/></span>)}</div>
     <div className="story-header"><Avatar name={story.author.name} id={story.user_id} avatar={story.author.avatar_id} size={48}/><span className="story-who"><strong>{story.author.name}</strong><small dir="ltr">{stamp}</small></span>
     <button type="button" className="story-action" onClick={()=>setPaused(!paused)}>{paused?t('ادامه','Play'):t('توقف','Pause')}</button>
     {own&&<button type="button" className="story-views story-views-button" aria-label={t('نمایش بینندگان استوری','Show story viewers')} title={t('بینندگان استوری','Story viewers')} onClick={()=>setViewersOpen(true)}><Eye size={18}/>{story.view_count??0}</button>}

@@ -68,7 +68,7 @@ export function Empty({icon,heading,children}:{icon:ReactNode;heading:string;chi
 // Only the initial sign-in action shows a spinner; every in-app event
 // (chat open, list refresh, actions, older messages) is silent/background.
 export function Spinner(){return <LoaderCircle size={19} className="spin" aria-label="Loading"/>;}
-export function MediaView({media,onExpand}:{media:Media;onExpand?:(url:string)=>void}) {
+export function MediaView({media,onExpand,onLoaded,onEnded,autoPlay}:{media:Media;onExpand?:(url:string)=>void;onLoaded?:()=>void;onEnded?:()=>void;autoPlay?:boolean}) {
   const session=useContext(Connection),t=useText(),[url,setUrl]=useState(media.local??''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const ref=useRef<HTMLDivElement>(null),abort=useRef(new AbortController()),owned=useRef('');
   async function load(){
@@ -78,16 +78,16 @@ export function MediaView({media,onExpand}:{media:Media;onExpand?:(url:string)=>
     catch(e){if(!abort.current.signal.aborted)setError(t('دریافت فایل انجام نشد','Could not load file'));}finally{setBusy(false);}
   }
   useEffect(()=>{
-    if(media.kind!=='image'||url||!session)return;
+    if((media.kind!=='image'&&!autoPlay)||url||!session)return;
     const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){void load();observer.disconnect();}},{rootMargin:'100px'});
     if(ref.current)observer.observe(ref.current);return ()=>observer.disconnect();
   },[media.id,session]);
   useEffect(()=>()=>{abort.current.abort();if(owned.current)URL.revokeObjectURL(owned.current);},[]);
   useEffect(()=>{if(url&&media.kind==='document'){const a=document.createElement('a');a.href=url;a.download=media.name;a.click();}},[url]);
   return <div ref={ref} className={`media-item media-${media.kind}`}>
-    {media.kind==='image'&&url?<button className="image-button" aria-label={t('نمایش تصویر','View image')} onClick={()=>onExpand?.(url)}><img src={url} alt={media.name} loading="lazy"/></button>:
+    {media.kind==='image'&&url?<button className="image-button" aria-label={t('نمایش تصویر','View image')} onClick={()=>onExpand?.(url)}><img src={url} alt={media.name} loading="lazy" onLoad={onLoaded} onError={onLoaded}/></button>:
       (media.kind==='voice'||media.kind==='music')&&url?<audio src={url} controls preload="metadata"/>:
-      media.kind==='video'&&url?<video controls src={url} playsInline preload="metadata"/>:
+      media.kind==='video'&&url?<video controls={!autoPlay} autoPlay={autoPlay} muted={autoPlay} src={url} playsInline preload="metadata" onLoadedData={onLoaded} onCanPlay={onLoaded} onError={onLoaded} onEnded={onEnded}/>:
       <button className="file-card" onClick={()=>void load()} disabled={busy} type="button">{media.kind==='document'?<FileText size={28}/>:<Play size={24}/>}<span><strong dir="auto">{media.name}</strong><small>{error||size(media.size)}</small></span>{media.kind==='document'&&<Download size={18}/>}</button>}
     {media.kind==='image'&&error&&<button className="text-button" onClick={()=>void load()}>{error} · {t('تلاش مجدد','Retry')}</button>}
   </div>;

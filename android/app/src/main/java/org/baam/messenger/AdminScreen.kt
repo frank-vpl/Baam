@@ -133,9 +133,9 @@ fun AdminUsers(vm: MessengerViewModel) {
       }
     }
   }
-  LaunchedEffect(Unit) { load() }
+  LaunchedEffect(q) { kotlinx.coroutines.delay(350); load() }
   Column(Modifier.padding(16.dp)) {
-    Field(q, { q = it }, "نام، آیدی یا ایمیل")
+    Field(q, { q = it }, "جستجو با نام نمایشی، آیدی یا ایمیل")
     TextButton(onClick = { load() }) { Text("جستجو") }
     val usersState = rememberLazyListState()
     InfiniteScrollEffect(usersState, users.size) { load(true) }
@@ -150,7 +150,7 @@ fun AdminUsers(vm: MessengerViewModel) {
           },
           supportingContent = {
             Text(
-              "${u.text("email")} · نقش ${u.optLong("role_id")}" +
+              "@${u.text("username")} · ${u.text("email")} · نقش ${u.optLong("role_id")}" +
                 if (u.optBoolean("banned")) " · مسدود" else ""
             )
           },

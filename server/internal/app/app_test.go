@@ -1997,3 +1997,14 @@ func TestRegisterNameNeverPasswordAndUsernameLogin(t *testing.T) {
 	h.call("", "POST", "/auth/login", map[string]string{"email": "guard@example.org", "password": "long-password-123"}, 200)
 	h.call("", "POST", "/auth/login", map[string]string{"identifier": "guarduser", "password": "wrong-password-123"}, 401)
 }
+
+func TestAdminUserSearchByNameUsernameEmail(t *testing.T) {
+	h := setup(t)
+	h.call("", "POST", "/auth/register", map[string]string{"email": "findme@example.org", "username": "findme_user", "name": "Find Me Name", "password": "long-password-123"}, 200)
+	for _, q := range []string{"Find%20Me", "findme_user", "@findme", "findme@example"} {
+		body := h.call(h.owner, "GET", "/admin/users?q="+q, nil, 200)
+		if !bytes.Contains(body, []byte("findme_user")) {
+			t.Fatalf("admin search %q must find user: %s", q, body)
+		}
+	}
+}

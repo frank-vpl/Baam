@@ -273,6 +273,7 @@ fun StoryViewer(
   var viewersError by remember { mutableStateOf("") }
   var viewersRetry by remember { mutableIntStateOf(0) }
   var viewerProfile by remember { mutableStateOf<JSONObject?>(null) }
+  var mediaLoaded by remember { mutableStateOf(false) }
   val stories = groups.getOrNull(authorIdx).orEmpty()
   val story = stories.getOrNull(storyIdx) ?: return
   val media = story.optJSONObject("media")
@@ -298,11 +299,13 @@ fun StoryViewer(
     viewersEnd = false
     viewersError = ""
     viewerProfile = null
+    mediaLoaded = false
     if (story.optLong("user_id") != vm.userId)
       runCatching { vm.api.call("POST", "/stories/${story.optLong("id")}/view") }
   }
-  LaunchedEffect(story.optLong("id"), paused, kind) {
+  LaunchedEffect(story.optLong("id"), paused, kind, mediaLoaded) {
     if (kind == "video") return@LaunchedEffect
+    if (kind == "image" && media != null && !mediaLoaded) return@LaunchedEffect
     val totalMs = 5000L
     var elapsed = (progress * totalMs).toLong()
     while (!paused && elapsed < totalMs) {
@@ -331,6 +334,8 @@ fun StoryViewer(
               .build(),
             contentDescription = story.text("caption"),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            onSuccess = { mediaLoaded = true },
+            onError = { mediaLoaded = true },
             modifier = Modifier.fillMaxSize(),
           )
         else ->
