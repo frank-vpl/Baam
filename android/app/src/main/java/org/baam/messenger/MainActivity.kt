@@ -527,8 +527,9 @@ fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
+fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
   val title = chat.text("title").ifBlank { "گفتگو" }
   val last = chat.optJSONObject("last_message")
   val mediaLabel =
@@ -577,7 +578,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
   val unread = maxOf(chat.optInt("unread_count"), chat.optInt("unread"))
   Column {
     Row(
-      Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+      Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 16.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Avatar(vm, title, chat.optLong("avatar_id"), 56)
@@ -592,6 +593,13 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
             modifier = Modifier.weight(1f, fill = false),
           )
           Badge(chat.text("badge"))
+          if (chat.optBoolean("pinned"))
+            Icon(
+              painterResource(R.drawable.ic_pin),
+              contentDescription = "سنجاق‌شده",
+              tint = SignalBlue,
+              modifier = Modifier.size(16.dp),
+            )
         }
         Spacer(Modifier.height(3.dp))
         Text(
@@ -783,7 +791,24 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                       }
                     }
                   items(vm.chats, key = { it.optLong("id") }) { c ->
-                    ChatTile(vm, c) { vm.openChat(c) }
+                    var menu by remember(c.optLong("id")) { mutableStateOf(false) }
+                    Box {
+                      ChatTile(vm, c, onLongClick = { menu = true }) { vm.openChat(c) }
+                      DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                          text = {
+                            Text(if (c.optBoolean("pinned")) "برداشتن سنجاق" else "سنجاق کردن گفتگو")
+                          },
+                          leadingIcon = {
+                            Icon(painterResource(R.drawable.ic_pin), contentDescription = null)
+                          },
+                          onClick = {
+                            menu = false
+                            vm.togglePinChat(c)
+                          },
+                        )
+                      }
+                    }
                   }
                   if (vm.chats.isNotEmpty())
                     item {
