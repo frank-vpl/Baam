@@ -40,6 +40,9 @@ type Conversation struct {
 	Explore    bool      `gorm:"index" json:"explore"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// CanPost is transient: whether the requesting user may post here
+	// (channels are broadcast-only for plain members).
+	CanPost bool `gorm:"-" json:"can_post"`
 }
 type Member struct {
 	ConversationID uint64    `gorm:"primaryKey" json:"conversation_id"`
