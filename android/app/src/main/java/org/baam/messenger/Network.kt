@@ -86,7 +86,7 @@ class SessionStore(context: Context) {
     }
 
   var server: String
-    get() = prefs.getString("server", BuildConfig.DEFAULT_SERVER)!!.trimEnd('/')
+    get() = (prefs.getString("server", BuildConfig.DEFAULT_SERVER) ?: BuildConfig.DEFAULT_SERVER).trimEnd('/')
     set(value) {
       val parsed = Uri.parse(value.trim())
       require(
@@ -165,7 +165,7 @@ class Api(val context: Context) {
       var name = "upload"
       var size = -1L
       if (uri.scheme == "file") {
-        val file = java.io.File(uri.path!!)
+        val file = java.io.File(uri.path ?: "")
         name = file.name
         size = file.length()
       } else
@@ -189,7 +189,7 @@ class Api(val context: Context) {
           override fun contentLength() = size
 
           override fun writeTo(sink: BufferedSink) {
-            resolver.openInputStream(uri)!!.use { input ->
+            (resolver.openInputStream(uri) ?: throw IOException("فایل خوانده نشد")).use { input ->
               val buffer = ByteArray(65536)
               while (true) {
                 val n = input.read(buffer)
@@ -208,7 +208,7 @@ class Api(val context: Context) {
         .newCall(request("/media?kind=$kind&purpose=$purpose").post(multipart).build())
         .execute()
         .use { r ->
-          val raw = r.body!!.string()
+          val raw = r.body?.string().orEmpty()
           if (!r.isSuccessful)
             throw IOException(
               runCatching { JSONObject(raw).text("error") }.getOrDefault("بارگذاری انجام نشد")
@@ -219,10 +219,11 @@ class Api(val context: Context) {
 
   suspend fun download(media: JSONObject, destination: Uri) =
     withContext(Dispatchers.IO) {
-      client.newCall(request("/media/${media.getLong("id")}").get().build()).execute().use { r ->
+      val mediaId = media.optLong("id"); if (mediaId <= 0) throw IOException("فایل نامعتبر است")
+      client.newCall(request("/media/$mediaId").get().build()).execute().use { r ->
         if (!r.isSuccessful) throw IOException("فایل موجود نیست")
-        context.contentResolver.openOutputStream(destination)!!.use { out ->
-          r.body!!.byteStream().use { it.copyTo(out, 65536) }
+        (context.contentResolver.openOutputStream(destination) ?: throw IOException("ذخیره ممکن نشد")).use { out ->
+          r.body?.byteStream()?.use { it.copyTo(out, 65536) } ?: throw IOException("فایل موجود نیست")
         }
       }
     }

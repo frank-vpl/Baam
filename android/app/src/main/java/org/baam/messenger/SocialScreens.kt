@@ -2,7 +2,14 @@ package org.baam.messenger
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -34,7 +41,7 @@ fun StoriesScreen(vm: MessengerViewModel) {
           vm.api.call(
             "POST",
             "/stories",
-            obj("media_id" to media.getLong("id"), "caption" to caption, "audience" to audience),
+            obj("media_id" to media.optLong("id"), "caption" to caption, "audience" to audience),
           )
           vm.storyList = vm.api.list("/stories")
           caption = ""
@@ -50,9 +57,44 @@ fun StoriesScreen(vm: MessengerViewModel) {
         Text("استوری تازه")
       }
     }
+    if (vm.storyList.isNotEmpty()) {
+      LazyRow(
+        contentPadding = PaddingValues(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        item {
+          Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
+            Box(contentAlignment = Alignment.BottomEnd) {
+              Avatar(vm, vm.me?.optJSONObject("user")?.text("name").orEmpty(),
+                vm.me?.optJSONObject("user")?.optLong("avatar_id") ?: 0, 64)
+              Surface(shape = CircleShape, color = SignalBlue, modifier = Modifier.size(22.dp)) {
+                Icon(painterResource(R.drawable.ic_add), contentDescription = "استوری تازه",
+                  tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(3.dp))
+              }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("استوری تو", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          }
+        }
+        items(vm.storyList, key = { "ring-${it.optLong("id")}" }) { story ->
+          val author = story.optJSONObject("author")
+          Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
+            Box(
+              Modifier.size(64.dp).clip(CircleShape)
+                .border(2.5.dp, SignalBlue, CircleShape).padding(3.dp)
+            ) {
+              Avatar(vm, author?.text("name").orEmpty(), author?.optLong("avatar_id") ?: 0, 58)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(author?.text("name").orEmpty(), style = MaterialTheme.typography.labelMedium,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+    }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
       items(vm.storyList, key = { it.optLong("id") }) { story ->
-        ElevatedCard(Modifier.fillMaxWidth()) {
+        ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
           Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val author = story.optJSONObject("author")
             Row(
@@ -111,14 +153,14 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         vm.launch {
           val media = vm.api.upload(uri, "avatar", "avatar")
           vm.selected =
-            vm.api.json("PATCH", "/conversations/$cid", obj("avatar_id" to media.getLong("id")))
+            vm.api.json("PATCH", "/conversations/$cid", obj("avatar_id" to media.optLong("id")))
         }
     }
   LaunchedEffect(cid) {
     vm.launch {
       members = vm.api.list("/conversations/$cid/members")
       val mine = vm.api.json("GET", "/conversations/$cid")
-      muted = mine.getJSONObject("member").optBoolean("muted")
+      muted = mine.optJSONObject("member")?.optBoolean("muted") ?: false
     }
   }
   Column(Modifier.fillMaxSize()) {
@@ -212,10 +254,10 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         TextButton(
           onClick = {
             vm.launch {
-              val last = members.lastOrNull()?.getJSONObject("user")?.optLong("id") ?: 0
+              val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
               members =
                 (members + vm.api.list("/conversations/$cid/members?after=$last")).distinctBy {
-                  it.getJSONObject("user").optLong("id")
+                  it.optJSONObject("user")?.optLong("id") ?: 0
                 }
             }
           }
@@ -284,8 +326,8 @@ fun MemberDialog(
   onDismiss: () -> Unit,
   onChanged: () -> Unit,
 ) {
-  val member = entry.getJSONObject("member")
-  val user = entry.getJSONObject("user")
+  val member = entry.optJSONObject("member") ?: JSONObject()
+  val user = entry.optJSONObject("user") ?: JSONObject()
   val rights = remember {
     runCatching { JSONObject(member.text("permissions")) }.getOrDefault(JSONObject())
   }
@@ -319,7 +361,7 @@ fun MemberDialog(
             vm.launch {
               vm.api.call(
                 "DELETE",
-                "/conversations/${c.getLong("id")}/members/${user.getLong("id")}",
+                "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
               )
               onChanged()
             }
@@ -330,7 +372,7 @@ fun MemberDialog(
         TextButton(
           onClick = {
             vm.launch {
-              vm.api.call("PUT", "/blocks/${user.getLong("id")}")
+              vm.api.call("PUT", "/blocks/${user.optLong("id")}")
               onChanged()
             }
           }
@@ -343,13 +385,13 @@ fun MemberDialog(
               vm.launch {
                 vm.api.call(
                   "POST",
-                  "/conversations/${c.getLong("id")}/transfer",
-                  obj("user_id" to user.getLong("id")),
+                  "/conversations/${c.optLong("id")}/transfer",
+                  obj("user_id" to user.optLong("id")),
                 )
                 vm.selected =
                   vm.api
-                    .json("GET", "/conversations/${c.getLong("id")}")
-                    .getJSONObject("conversation")
+                    .json("GET", "/conversations/${c.optLong("id")}")
+                    .optJSONObject("conversation") ?: JSONObject()
                 onChanged()
               }
             }
@@ -366,7 +408,7 @@ fun MemberDialog(
             state.forEach { p.put(it, true) }
             vm.api.call(
               "PATCH",
-              "/conversations/${c.getLong("id")}/members/${user.getLong("id")}",
+              "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
               obj("permissions" to p),
             )
             onChanged()

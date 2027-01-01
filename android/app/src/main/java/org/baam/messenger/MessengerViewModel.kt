@@ -65,15 +65,24 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         p.keys().asSequence().any { it.startsWith("admin.") && p.optBoolean(it) }
     }
 
+  private var busyCount = 0
+
+  // Every user action runs through here: nothing an action does (missing JSON
+  // fields, a conversation switched mid-flight, a websocket refresh racing
+  // the action) may crash the app. Failures surface as a snackbar instead.
   fun launch(block: suspend () -> Unit) {
     viewModelScope.launch {
+      busyCount++
       busy = true
       try {
         block()
-      } catch (e: Exception) {
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Throwable) {
         error = e.message ?: "خطا"
       } finally {
-        busy = false
+        busyCount = (busyCount - 1).coerceAtLeast(0)
+        busy = busyCount > 0
         if (api.store.token.isEmpty()) me = null
       }
     }
@@ -91,7 +100,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         body.put("username", username)
       }
       val result = api.json("POST", if (register) "/auth/register" else "/auth/login", body)
-      api.store.token = result.getString("token")
+      api.store.token = result.text("token").ifBlank { error("پاسخ ورود نامعتبر است") }
       signedIn()
     }
 
@@ -114,8 +123,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun loadMoreChats() = launch {
-    val before = chats.lastOrNull()?.getLong("id") ?: return@launch
-    chats = (chats + api.list("/conversations?before=$before")).distinctBy { it.getLong("id") }
+    val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
+    chats =
+      (chats + api.list("/conversations?before=$before"))
+        .filter { it.optLong("id") > 0 }
+        .filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
   }
 
   fun logout() = launch {
@@ -138,21 +150,22 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     editing = null
     attachments = emptyList()
     refreshMessages()
-    pins = api.list("/conversations/${chat.getLong("id")}/pins")
+    val cid = chat.optLong("id")
+    if (cid > 0)
+      pins = runCatching { api.list("/conversations/$cid/pins") }.getOrDefault(emptyList())
   }
 
   suspend fun refreshMessages() {
-    val cid = selected?.optLong("id") ?: return
-    val loaded = api.list("/conversations/$cid/messages")
+    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return
+    val loaded =
+      api.list("/conversations/$cid/messages").filter { it.optLong("id") > 0 }
+        .filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
     if (selected?.optLong("id") != cid) return
     messages = loaded
     hasOlder = loaded.size == 30
-    if (loaded.isNotEmpty())
-      api.call(
-        "POST",
-        "/conversations/$cid/read",
-        obj("message_id" to loaded.first().getLong("id")),
-      )
+    val newest = loaded.firstOrNull()?.optLong("id") ?: 0
+    if (newest > 0)
+      runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to newest)) }
   }
 
   fun older() {
@@ -160,14 +173,17 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     loadingOlder = true
     viewModelScope.launch {
       try {
-        val cid = selected?.getLong("id") ?: return@launch
-        val before = messages.last().getLong("id")
+        val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
+        val before = messages.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
         val more = api.list("/conversations/$cid/messages?before=$before")
         if (selected?.optLong("id") == cid) {
-          messages = (messages + more).distinctBy { it.getLong("id") }
+          messages =
+            (messages + more).filter { it.optLong("id") > 0 }.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
           hasOlder = more.size == 30
         }
-      } catch (e: Exception) {
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Throwable) {
         error = e.message ?: "خطا"
       } finally {
         loadingOlder = false
@@ -176,7 +192,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun addAttachments(uris: List<Uri>, forcedKind: String? = null) = launch {
-    val targetConversation = selected?.getLong("id") ?: return@launch
+    val targetConversation = selected?.optLong("id") ?: return@launch
     if (attachments.size + uris.size > 4) error("حداکثر چهار تصویر")
     for (uri in uris) {
       val mime = api.context.contentResolver.getType(uri).orEmpty()
@@ -201,12 +217,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun send(text: String, onDone: () -> Unit) = launch {
-    val cid = selected?.getLong("id") ?: return@launch
+    val cid = selected?.optLong("id") ?: return@launch
     val edit = editing
     if (edit != null) {
       api.call(
         "PATCH",
-        "/messages/${edit.getLong("id")}",
+        "/messages/${edit.optLong("id")}",
         obj(
           "body" to if (edit.text("kind") == "text") text else edit.text("body"),
           "caption" to if (edit.text("kind") == "text") "" else text,
@@ -220,9 +236,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
           "kind" to if (media.isEmpty()) "text" else media.first().text("kind"),
           "body" to if (media.isEmpty()) text else "",
           "caption" to if (media.isEmpty()) "" else text,
-          "media_ids" to JSONArray(media.map { it.getLong("id") }),
+          "media_ids" to JSONArray(media.map { it.optLong("id") }.filter { it > 0 }),
         )
-      reply?.let { payload.put("reply_id", it.getLong("id")) }
+      reply?.let { payload.put("reply_id", it.optLong("id")) }
       val signature = payload.toString()
       val previous = pendingSends[cid]
       val requestID =
@@ -241,7 +257,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun sendLocation(lat: Double, lon: Double) = launch {
-    val cid = selected!!.getLong("id")
+    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
     api.call(
       "POST",
       "/conversations/$cid/messages",
@@ -251,17 +267,52 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         "body" to obj("latitude" to lat, "longitude" to lon).toString(),
       ),
     )
-    refreshMessages()
+    if (selected?.optLong("id") == cid) refreshMessages()
   }
 
   fun messageAction(m: JSONObject, action: String) = launch {
-    val mid = m.getLong("id")
+    val mid = m.optLong("id")
+    if (mid <= 0) return@launch
+    val cid = selected?.optLong("id") ?: 0
     when (action) {
       "self",
-      "all" -> api.call("DELETE", "/messages/$mid?scope=$action")
-      "pin" -> api.call("PUT", "/messages/$mid/pin", obj("pinned" to true))
-      "unpin" -> api.call("PUT", "/messages/$mid/pin", obj("pinned" to false))
-      "react" -> api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
+      "all" -> {
+        api.call("DELETE", "/messages/$mid?scope=$action")
+        // Update locally: a full refresh racing the websocket (or a
+        // conversation switch) is what used to take the app down here.
+        messages = messages.filterNot { it.optLong("id") == mid }
+        pins = pins.filterNot { it.optLong("id") == mid }
+        if (reply?.optLong("id") == mid) reply = null
+        if (editing?.optLong("id") == mid) editing = null
+      }
+      "pin" -> {
+        api.call("PUT", "/messages/$mid/pin", obj("pinned" to true))
+        if (pins.none { it.optLong("id") == mid }) pins = pins + m
+      }
+      "unpin" -> {
+        api.call("PUT", "/messages/$mid/pin", obj("pinned" to false))
+        pins = pins.filterNot { it.optLong("id") == mid }
+      }
+      "react" -> {
+        api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
+        messages =
+          messages.map { msg ->
+            if (msg.optLong("id") != mid) msg
+            else
+              runCatching {
+                  val copy = JSONObject(msg.toString())
+                  val reactions =
+                    copy.optJSONArray("reactions")?.objects()?.toMutableList() ?: mutableListOf()
+                  val heart = reactions.firstOrNull { it.text("emoji") == "❤" }
+                  if (heart == null)
+                    reactions.add(obj("emoji" to "❤", "count" to 1))
+                  else heart.put("count", heart.optInt("count") + 1)
+                  copy.put("reactions", JSONArray(reactions))
+                  copy
+                }
+                .getOrDefault(msg)
+          }
+      }
       "report" ->
         api.call(
           "POST",
@@ -269,17 +320,20 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
           obj("target_type" to "message", "target_id" to mid, "reason" to "گزارش محتوای نامناسب"),
         )
     }
-    refreshMessages()
-    pins = api.list("/conversations/${selected!!.getLong("id")}/pins")
+    // Best-effort pin sync only; never let it fail the action itself.
+    if (cid > 0 && (action == "pin" || action == "unpin") && selected?.optLong("id") == cid)
+      runCatching { pins = api.list("/conversations/$cid/pins") }
   }
 
   fun forward(m: JSONObject, target: JSONObject) = launch {
+    val targetId = target.optLong("id")
+    if (targetId <= 0 || m.optLong("id") <= 0) return@launch
     api.call(
       "POST",
-      "/conversations/${target.getLong("id")}/messages",
-      obj("client_id" to UUID.randomUUID().toString(), "forward_id" to m.getLong("id")),
+      "/conversations/$targetId/messages",
+      obj("client_id" to UUID.randomUUID().toString(), "forward_id" to m.optLong("id")),
     )
-    if (selected?.optLong("id") == target.getLong("id")) refreshMessages()
+    if (selected?.optLong("id") == targetId) refreshMessages()
   }
 
   fun create(kind: String, title: String, slug: String, visibility: String, identity: String) =
@@ -313,26 +367,26 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   fun loadExplore(more: Boolean = false) = launch {
     val path =
       "/explore" +
-        (if (more && explore.isNotEmpty()) "?before=${explore.last().getLong("id")}" else "")
+        (if (more && explore.isNotEmpty()) "?before=${explore.lastOrNull()?.optLong("id") ?: 0}" else "")
     val next = api.list(path)
-    explore = if (more) (explore + next).distinctBy { it.getLong("id") } else next
+    explore = if (more) (explore + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
   }
 
   fun loadStories(more: Boolean = false) = launch {
     val path =
       "/stories" +
-        (if (more && storyList.isNotEmpty()) "?before=${storyList.last().getLong("id")}" else "")
+        (if (more && storyList.isNotEmpty()) "?before=${storyList.lastOrNull()?.optLong("id") ?: 0}" else "")
     val next = api.list(path)
-    storyList = if (more) (storyList + next).distinctBy { it.getLong("id") } else next
+    storyList = if (more) (storyList + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
   }
 
   fun loadContacts(more: Boolean = false) = launch {
     val next =
       api.list(
         "/contacts" +
-          (if (more && contacts.isNotEmpty()) "?after=${contacts.last().getLong("id")}" else "")
+          (if (more && contacts.isNotEmpty()) "?after=${contacts.lastOrNull()?.optLong("id") ?: 0}" else "")
       )
-    contacts = if (more) (contacts + next).distinctBy { it.getLong("id") } else next
+    contacts = if (more) (contacts + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
   }
 
   fun addContact(identity: String) = launch {
@@ -341,19 +395,23 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun answer(inv: JSONObject, accept: Boolean) = launch {
-    api.call("POST", "/invitations/${inv.getLong("id")}", obj("accept" to accept))
+    if (inv.optLong("id") <= 0) return@launch
+    api.call("POST", "/invitations/${inv.optLong("id")}", obj("accept" to accept))
     refreshLists()
   }
 
   fun vote(m: JSONObject, choice: Int) = launch {
-    api.call("POST", "/messages/${m.getLong("id")}/vote", obj("choice" to choice))
-    refreshMessages()
+    if (m.optLong("id") <= 0) return@launch
+    val cid = selected?.optLong("id") ?: 0
+    api.call("POST", "/messages/${m.optLong("id")}/vote", obj("choice" to choice))
+    if (cid > 0 && selected?.optLong("id") == cid) runCatching { refreshMessages() }
   }
 
   fun poll(question: String, options: List<String>) = launch {
+    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
     api.call(
       "POST",
-      "/conversations/${selected!!.getLong("id")}/messages",
+      "/conversations/$cid/messages",
       obj(
         "client_id" to UUID.randomUUID().toString(),
         "kind" to "poll",
@@ -361,12 +419,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         "options" to JSONArray(options),
       ),
     )
-    refreshMessages()
+    if (selected?.optLong("id") == cid) refreshMessages()
   }
 
   fun setProfileAvatar(uri: Uri) = launch {
     val media = api.upload(uri, "avatar", "avatar")
-    api.call("PUT", "/me/avatar", obj("media_id" to media.getLong("id")))
+    api.call("PUT", "/me/avatar", obj("media_id" to media.optLong("id")))
     me = api.json("GET", "/me")
   }
 
@@ -387,8 +445,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun typing() {
-    selected?.let {
-      socket?.send(obj("type" to "typing", "conversation_id" to it.getLong("id")).toString())
+    runCatching {
+      val cid = selected?.optLong("id") ?: 0
+      if (cid > 0)
+        socket?.send(obj("type" to "typing", "conversation_id" to cid).toString())
     }
   }
 
@@ -405,9 +465,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (selected?.optLong("id") != cid) return
     messages =
       (messages.filterNot { it.optLong("id") == messageID } + listOfNotNull(updated))
+        .filter { it.optLong("id") > 0 }
+        .distinctBy { it.optLong("id") }
         .sortedByDescending { it.optLong("id") }
     if (created && updated != null)
-      api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID))
+      runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID)) }
   }
 
   private fun connect() {
@@ -438,7 +500,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                   "message.updated",
                   "message.deleted" -> {
                     applyIncoming(e)
-                    launch { syncInbox(api) }
+                    runCatching { syncInbox(api) }
                   }
                   "invitation.created" -> invitations = api.list("/invitations")
                   "typing" -> {
@@ -452,7 +514,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                   }
                 }
-              } catch (e: Exception) {
+              } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+              } catch (e: Throwable) {
+                // A malformed/racing realtime event must never crash the app.
                 error = e.message ?: "خطای همگام‌سازی"
               }
             }

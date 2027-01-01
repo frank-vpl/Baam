@@ -62,7 +62,7 @@ suspend fun syncInbox(api: Api) =
     repeat(10) {
       val xs = api.list("/notifications?after=${api.store.lastNotification}&limit=100")
       for (n in xs) {
-        val id = n.getLong("id")
+        val id = n.optLong("id")
         postNotification(api.context, id)
         api.store.lastNotification = id
       }

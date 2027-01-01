@@ -27,6 +27,7 @@
 
 ## ✨ Features
 
+- 🎨 **Signal-style interface (0.2.0)** — Signal blue, real icons, colored avatars, chat previews, asymmetric bubbles with ticks, rounded composer and circular stories; message actions (like/pin/delete/…) hardened so they can no longer crash the app
 - 💬 **Private chats, groups, and channels** — public or private, public search, join by ID, and invite approval
 - 🖼️ **Full media support** — up to 4 images per message, video, voice, music, documents, and location, with captions
 - ↩️ Replies, forwarding, editing, delete for me/everyone, pinning, reactions, read ticks, and typing indicators
@@ -38,7 +39,7 @@
 - 🗄️ PostgreSQL or MariaDB — your choice
 - 📦 Offline Linux installation; Docker, systemd, and Nginx ready
 
-> The current version is **0.1.1**. End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
+> The current version is **0.2.0**. End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
 
 ## 🚀 Quick start
 
@@ -51,7 +52,7 @@ cd server
 go mod download
 go test ./...
 cd ..
-bash scripts/build-release.sh 0.1.1
+bash scripts/build-release.sh 0.2.0
 ```
 
 Build the Android app (JDK 17+, Android SDK 37):

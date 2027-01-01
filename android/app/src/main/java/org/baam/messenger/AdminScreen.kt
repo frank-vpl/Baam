@@ -17,7 +17,7 @@ import org.json.JSONObject
 fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var tab by remember { mutableIntStateOf(0) }
   val permissions =
-    runCatching { JSONObject(vm.me!!.getJSONObject("role").text("permissions")) }
+    runCatching { JSONObject(vm.me?.optJSONObject("role") ?: JSONObject().text("permissions")) }
       .getOrDefault(JSONObject())
   val sections =
     listOf(
@@ -56,9 +56,9 @@ fun AdminUsers(vm: MessengerViewModel) {
   var selected by remember { mutableStateOf<JSONObject?>(null) }
   fun load(more: Boolean = false) {
     vm.launch {
-      val before = if (more && users.isNotEmpty()) "&before=${users.last().getLong("id")}" else ""
+      val before = if (more && users.isNotEmpty()) "&before=${users.lastOrNull()?.optLong("id") ?: 0}" else ""
       val next = vm.api.list("/admin/users?q=${android.net.Uri.encode(q)}$before")
-      users = if (more) (users + next).distinctBy { it.getLong("id") } else next
+      users = if (more) (users + next).distinctBy { it.optLong("id") } else next
     }
   }
   LaunchedEffect(Unit) { load() }
@@ -66,7 +66,7 @@ fun AdminUsers(vm: MessengerViewModel) {
     Field(q, { q = it }, "نام، آیدی یا ایمیل")
     TextButton(onClick = { load() }) { Text("جستجو") }
     LazyColumn {
-      items(users, key = { it.getLong("id") }) { u ->
+      items(users, key = { it.optLong("id") }) { u ->
         ListItem(
           headlineContent = {
             Row {
@@ -166,7 +166,7 @@ fun UserDialog(
                 "banned" to banned,
               )
             if (password.isNotBlank()) body.put("password", password)
-            vm.api.call("PATCH", "/admin/users/${user.getLong("id")}", body)
+            vm.api.call("PATCH", "/admin/users/${user.optLong("id")}", body)
             onSaved()
           }
         }
@@ -187,7 +187,7 @@ fun UserDialog(
         TextButton(
           onClick = {
             vm.launch {
-              vm.api.call("DELETE", "/admin/users/${user.getLong("id")}")
+              vm.api.call("DELETE", "/admin/users/${user.optLong("id")}")
               onSaved()
             }
             delete = false
@@ -211,12 +211,12 @@ fun AdminRoles(vm: MessengerViewModel) {
         vm.api.json(
           "GET",
           "/admin/roles" +
-            (if (more && roles.isNotEmpty()) "?after=${roles.last().getLong("id")}" else ""),
+            (if (more && roles.isNotEmpty()) "?after=${roles.lastOrNull()?.optLong("id") ?: 0}" else ""),
         )
-      val next = r.getJSONArray("roles").objects()
+      val next = r.optJSONArray("roles")?.objects() ?: emptyList()
       roles = if (more) roles + next else next
       options =
-        r.getJSONArray("permissions").let { a -> (0 until a.length()).map { a.getString(it) } }
+        (r.optJSONArray("permissions")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())
     }
   }
   LaunchedEffect(Unit) { load() }
@@ -320,7 +320,7 @@ fun RoleDialog(
           TextButton(
             onClick = {
               vm.launch {
-                vm.api.call("DELETE", "/admin/roles/${role.getLong("id")}")
+                vm.api.call("DELETE", "/admin/roles/${role.optLong("id")}")
                 onSaved()
               }
             }
@@ -385,8 +385,8 @@ fun AdminSettings(vm: MessengerViewModel) {
       )
       .forEach { (key, title) ->
         Field(
-          d.getJSONObject("upload").text(key),
-          { s -> data = JSONObject(d.toString()).apply { getJSONObject("upload").put(key, s) } },
+          (d.optJSONObject("upload") ?: JSONObject()).text(key),
+          { s -> data = JSONObject(d.toString()).apply { put("upload", (optJSONObject("upload") ?: JSONObject()).put(key, s)) } },
           title,
         )
       }
@@ -400,10 +400,9 @@ fun AdminSettings(vm: MessengerViewModel) {
           listOf("text", "caption", "retention_days").forEach { k ->
             result.put(k, d.text(k).toLongOrNull() ?: error("عدد نامعتبر"))
           }
-          result.getJSONObject("upload").keys().forEach { k ->
-            result
-              .getJSONObject("upload")
-              .put(k, d.getJSONObject("upload").text(k).toLongOrNull() ?: error("حجم نامعتبر"))
+          (result.optJSONObject("upload") ?: JSONObject()).keys().forEach { k ->
+            (result.optJSONObject("upload") ?: JSONObject().also { result.put("upload", it) })
+              .put(k, (d.optJSONObject("upload") ?: JSONObject()).text(k).toLongOrNull() ?: error("حجم نامعتبر"))
           }
           data = vm.api.json("PUT", "/admin/settings", result)
         }
@@ -491,7 +490,7 @@ fun AdminReports(vm: MessengerViewModel) {
       val next =
         vm.api.list(
           "/admin/reports" +
-            if (more && reports.isNotEmpty()) "?before=${reports.last().getLong("id")}" else ""
+            if (more && reports.isNotEmpty()) "?before=${reports.lastOrNull()?.optLong("id") ?: 0}" else ""
         )
       reports = if (more) reports + next else next
     }
@@ -501,7 +500,7 @@ fun AdminReports(vm: MessengerViewModel) {
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    items(reports, key = { it.getLong("id") }) { r ->
+    items(reports, key = { it.optLong("id") }) { r ->
       ElevatedCard {
         Column(Modifier.padding(16.dp)) {
           Text("${r.text("target_type")} #${r.optLong("target_id")}")
@@ -511,7 +510,7 @@ fun AdminReports(vm: MessengerViewModel) {
               vm.launch {
                 vm.api.call(
                   "PATCH",
-                  "/admin/reports/${r.getLong("id")}",
+                  "/admin/reports/${r.optLong("id")}",
                   obj("closed" to !r.optBoolean("closed")),
                 )
                 load()
