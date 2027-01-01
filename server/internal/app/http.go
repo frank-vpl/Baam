@@ -62,6 +62,7 @@ func (a *App) Handler() http.Handler {
 	route("GET", "/invitations", a.invitations)
 	route("POST", "/invitations/{id}", a.answerInvitation)
 	route("GET", "/search", a.search)
+	route("GET", "/users/search", a.searchUsers)
 	route("GET", "/explore", a.explore)
 	route("GET", "/conversations/{id}/messages", a.messages)
 	route("POST", "/conversations/{id}/messages", a.sendMessage)
@@ -576,9 +577,9 @@ func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
 	default:
 		fail(400, "invalid filter")
 	}
-	if search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); search != "" {
+	if search := normalizeIdentity(r.URL.Query().Get("q")); search != "" {
 		like := "%" + search + "%"
-		q = q.Where("LOWER(conversations.title) LIKE ? OR LOWER(COALESCE(conversations.slug,'')) LIKE ?", like, like)
+		q = q.Where("LOWER(conversations.title) LIKE ? OR LOWER(COALESCE(conversations.slug,'')) LIKE ? OR EXISTS (SELECT 1 FROM members pm JOIN users pu ON pu.id = pm.user_id WHERE pm.conversation_id = conversations.id AND pm.user_id <> ? AND (LOWER(pu.username) LIKE ? OR LOWER(pu.name) LIKE ?))", like, like, u.ID, like, like)
 	}
 	if v := cursor(r, "before"); v > 0 {
 		var cur Conversation
@@ -1453,22 +1454,52 @@ func (a *App) join(w http.ResponseWriter, r *http.Request, u User) {
 	}))
 	respond(w, 200, a.conversationView(c, u))
 }
+// search finds public groups/channels by partial title or @slug,
+// case-insensitively, with before=<last id> pagination.
 func (a *App) search(w http.ResponseWriter, r *http.Request, u User) {
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	if utf8.RuneCountInString(q) < 2 {
-		fail(400, "enter at least two characters")
+	q := normalizeIdentity(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) < 1 {
+		fail(400, "enter at least one character")
 	}
 	cs := []Conversation{}
-	query := a.DB.Where("visibility = ? AND (LOWER(title) LIKE ? OR slug LIKE ?) AND id NOT IN (?)", "public", "%"+q+"%", "%"+q+"%", bannedConversationIDs(a.DB, u.ID)).Order("id DESC").Limit(limit(r))
+	query := a.DB.Where("visibility = ? AND (LOWER(title) LIKE ? OR LOWER(COALESCE(slug,'')) LIKE ?) AND id NOT IN (?)", "public", "%"+q+"%", "%"+q+"%", bannedConversationIDs(a.DB, u.ID)).Order("id DESC").Limit(limit(r))
 	if v := cursor(r, "before"); v > 0 {
 		query = query.Where("id < ?", v)
 	}
 	check(query.Find(&cs).Error)
 	respond(w, 200, a.conversationViews(cs, u))
 }
+
+// searchUsers finds people by partial @username or display name,
+// case-insensitively (a leading @ is optional), paginated with
+// after=<last user id>. Results can be messaged directly.
+func (a *App) searchUsers(w http.ResponseWriter, r *http.Request, u User) {
+	q := normalizeIdentity(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) < 1 {
+		fail(400, "enter at least one character")
+	}
+	like := "%" + q + "%"
+	users := []User{}
+	query := a.DB.Where("banned = ? AND id <> ? AND (LOWER(username) LIKE ? OR LOWER(name) LIKE ?)", false, u.ID, like, like).Order("id ASC").Limit(limit(r))
+	if v := cursor(r, "after"); v > 0 {
+		query = query.Where("id > ?", v)
+	}
+	check(query.Find(&users).Error)
+	for i := range users {
+		users[i] = publicUser(users[i])
+	}
+	respond(w, 200, users)
+}
 func (a *App) explore(w http.ResponseWriter, r *http.Request, u User) {
 	cs := []Conversation{}
 	q := a.DB.Where("visibility = ? AND explore = ? AND id NOT IN (?)", "public", true, bannedConversationIDs(a.DB, u.ID)).Order("id DESC").Limit(limit(r))
+	if kind := r.URL.Query().Get("kind"); kind == "group" || kind == "channel" {
+		q = q.Where("kind = ?", kind)
+	}
+	if search := normalizeIdentity(r.URL.Query().Get("q")); search != "" {
+		like := "%" + search + "%"
+		q = q.Where("LOWER(title) LIKE ? OR LOWER(COALESCE(slug,'')) LIKE ? OR LOWER(COALESCE(bio,'')) LIKE ?", like, like, like)
+	}
 	if v := cursor(r, "before"); v > 0 {
 		q = q.Where("id < ?", v)
 	}
