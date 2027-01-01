@@ -2030,3 +2030,45 @@ func TestConversationFiltersServerSide(t *testing.T) {
 	_ = channel
 	h.call(h.one, "GET", "/conversations?filter=bogus", nil, 400)
 }
+
+func TestPerChatMuteAndSoundMute(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	// Bob mutes notifications and chat sound for this conversation only.
+	h.call(h.two, "PATCH", fmt.Sprintf("/conversations/%d/members/%d", cid, h.users[2].ID),
+		map[string]any{"muted": true, "sound_muted": true}, 200)
+	// Someone else cannot change Bob's settings.
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d/members/%d", cid, h.users[2].ID),
+		map[string]any{"muted": false}, 403)
+	// A new message creates no notification for the muted member.
+	h.send(cid, "muted-msg-01", "hello")
+	// The chat list carries both flags so clients can silence sound.
+	var chats []map[string]any
+	_ = json.Unmarshal(h.call(h.two, "GET", "/conversations", nil, 200), &chats)
+	found := false
+	for _, c := range chats {
+		if uint64(c["id"].(float64)) == cid {
+			found = c["muted"] == true && c["sound_muted"] == true
+		}
+	}
+	if !found {
+		t.Fatal("chat list must carry muted and sound_muted", chats)
+	}
+	var ns []Notification
+	_ = json.Unmarshal(h.call(h.two, "GET", "/notifications", nil, 200), &ns)
+	if len(ns) != 0 {
+		t.Fatal("muted member must not be notified", ns)
+	}
+	// Unmuting restores notifications; sound stays muted independently.
+	h.call(h.two, "PATCH", fmt.Sprintf("/conversations/%d/members/%d", cid, h.users[2].ID),
+		map[string]any{"muted": false}, 200)
+	h.send(cid, "muted-msg-02", "again")
+	_ = json.Unmarshal(h.call(h.two, "GET", "/notifications", nil, 200), &ns)
+	if len(ns) != 1 {
+		t.Fatal("unmuted member must be notified again", ns)
+	}
+	var member Member
+	if e := h.a.DB.Where("conversation_id = ? AND user_id = ?", cid, h.users[2].ID).First(&member).Error; e != nil || !member.SoundMuted || member.Muted {
+		t.Fatal("sound_muted must persist independently of muted", member, e)
+	}
+}
