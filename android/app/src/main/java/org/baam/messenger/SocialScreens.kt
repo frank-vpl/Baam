@@ -285,6 +285,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                       "visibility" to if (public) "public" else "private",
                     ),
                   )
+                vm.error = "اطلاعات با موفقیت ذخیره شد ✓"
               }
             },
             shape = RoundedCornerShape(22.dp),
@@ -471,7 +472,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           "/reports",
           obj("target_type" to "user", "target_id" to peer.optLong("id"), "reason" to "گزارش کاربر از اطلاعات گفتگو"),
         )
-        vm.error = "گزارش ارسال شد"
+        vm.error = "گزارش با موفقیت ارسال شد ✓"
       }
     }
   if (deleteConfirm)
