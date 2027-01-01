@@ -799,7 +799,7 @@ func TestCompressImageDataShrinksLargePhoto(t *testing.T) {
 	im := image.NewRGBA(image.Rect(0, 0, 3000, 2000))
 	for y := 0; y < 2000; y++ {
 		for x := 0; x < 3000; x++ {
-			im.Set(x, y, color.RGBA{uint8(x % 251), uint8(y % 241), uint8((x + y) % 239), 255})
+			n := uint32(x*2654435761 + y*40503); n ^= n >> 13; im.Set(x, y, color.RGBA{uint8(n), uint8(n >> 8), uint8(n >> 16), 255})
 		}
 	}
 	var buf bytes.Buffer
