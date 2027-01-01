@@ -310,9 +310,10 @@ func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, cs)
 }
 func (a *App) createConversation(w http.ResponseWriter, r *http.Request, u User) {
-	var b struct{ Kind, Visibility, Title, Slug, Identity string }
+	var b struct{ Kind, Visibility, Title, Slug, Identity, Bio string }
 	decode(r, &b)
-	c := Conversation{Kind: b.Kind, Visibility: b.Visibility, Title: b.Title, OwnerID: u.ID}
+	if utf8.RuneCountInString(b.Bio) > 500 { fail(400, "bio too long") }
+	c := Conversation{Kind: b.Kind, Visibility: b.Visibility, Title: b.Title, Bio: b.Bio, OwnerID: u.ID}
 	members := []uint64{u.ID}
 	if b.Kind == "direct" {
 		v := a.lookup(b.Identity)
@@ -370,6 +371,7 @@ func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
 	a.chatPermission(u, c, m, "edit_info")
 	var b struct {
 		Title      *string
+		Bio        *string
 		Visibility *string
 		Slug       *string
 		AvatarID   *uint64   `json:"avatar_id"`
@@ -381,6 +383,12 @@ func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
 			fail(400, "invalid title")
 		}
 		c.Title = *b.Title
+	}
+	if b.Bio != nil {
+		if utf8.RuneCountInString(*b.Bio) > 500 {
+			fail(400, "bio too long")
+		}
+		c.Bio = *b.Bio
 	}
 	if b.Slug != nil {
 		s := normalizeIdentity(*b.Slug)
