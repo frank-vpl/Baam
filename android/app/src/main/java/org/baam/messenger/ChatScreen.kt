@@ -999,20 +999,21 @@ fun MessageBubble(
                 }
               }
             }
-            if (m.optInt("seen_count") > seenReaders.size)
-              TextButton(
-                enabled = !seenLoading,
-                onClick = {
-                  seenLoading = true
-                  vm.launch {
+            if (seenLoading) Text("در حال بارگذاری…", style = MaterialTheme.typography.bodySmall)
+            LaunchedEffect(seenReaders.size, showSeenBy) {
+              if (showSeenBy && !seenLoading && m.optInt("seen_count") > seenReaders.size) {
+                seenLoading = true
+                vm.launch {
+                  try {
                     val after = seenReaders.lastOrNull()?.optLong("id") ?: 0
                     val more = vm.api.list("/messages/${m.optLong("id")}/seen?after=$after&limit=50")
-                    seenReaders =
-                      (seenReaders + more).distinctBy { it.optLong("id") }
+                    seenReaders = (seenReaders + more).distinctBy { it.optLong("id") }
+                  } finally {
                     seenLoading = false
                   }
-                },
-              ) { Text(if (seenLoading) "در حال بارگذاری…" else "نمایش بیشتر") }
+                }
+              }
+            }
           }
       },
       confirmButton = { TextButton(onClick = { showSeenBy = false }) { Text("بستن") } },
