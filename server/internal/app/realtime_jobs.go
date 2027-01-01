@@ -325,7 +325,8 @@ func (a *App) sweep() error {
 				return e
 			}
 			if m.Removed || garbage {
-				e := os.Remove(filepath.Join(a.Config.Storage, m.Path))
+				a.deleteStored(m)
+				var e error
 				if e != nil && !errors.Is(e, os.ErrNotExist) {
 					continue
 				}
