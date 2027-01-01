@@ -49,6 +49,8 @@ func (a *App) Handler() http.Handler {
 	})
 	route("PATCH", "/conversations/{id}", a.editConversation)
 	route("DELETE", "/conversations/{id}", a.deleteConversation)
+	route("POST", "/conversations/{id}/clear", a.clearHistory)
+	route("GET", "/messages/{id}/seen", a.seenBy)
 	route("POST", "/conversations/{id}/transfer", a.transfer)
 	route("GET", "/conversations/{id}/members", a.members)
 	route("PATCH", "/conversations/{id}/members/{user}", a.editMember)
@@ -258,13 +260,17 @@ func (a *App) conversationView(c Conversation, u User) Conversation {
 		if !c.CanPost {
 			c.CanPost = perms(me.Permissions)["post"]
 		}
+		readUpTo := me.ReadID
+		if me.ClearedUpTo > readUpTo {
+			readUpTo = me.ClearedUpTo
+		}
 		check(a.DB.Model(&Message{}).
 			Where("conversation_id = ? AND id > ? AND sender_id <> ? AND deleted = ? AND id NOT IN (?)",
-				c.ID, me.ReadID, u.ID, false,
+				c.ID, readUpTo, u.ID, false,
 				a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID)).
 			Count(&c.UnreadCount).Error)
 		var last Message
-		if a.DB.Where("conversation_id = ? AND id NOT IN (?)", c.ID,
+		if a.DB.Where("conversation_id = ? AND deleted = ? AND id > ? AND id NOT IN (?)", c.ID, false, me.ClearedUpTo,
 			a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID)).
 			Order("id DESC").First(&last).Error == nil {
 			c.LastMessage = a.messageView(last, u)
@@ -287,7 +293,7 @@ func (a *App) conversationView(c Conversation, u User) Conversation {
 }
 func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
 	var cs []Conversation
-	q := a.DB.Joins("JOIN members ON members.conversation_id = conversations.id AND members.user_id = ?", u.ID).
+	q := a.DB.Joins("JOIN members ON members.conversation_id = conversations.id AND members.user_id = ? AND members.hidden_chat = ?", u.ID, false).
 		Order("members.pinned_at IS NULL ASC, members.pinned_at DESC, conversations.id DESC").Limit(limit(r))
 	if v := cursor(r, "before"); v > 0 {
 		q = q.Where("conversations.id < ? AND members.pinned_at IS NULL", v)
@@ -407,8 +413,31 @@ func (a *App) editConversation(w http.ResponseWriter, r *http.Request, u User) {
 	a.broadcast(c.ID, "conversation.updated", map[string]any{"conversation_id": c.ID})
 	respond(w, 200, c)
 }
+// clearHistory is one-sided: history up to now disappears only for me.
+func (a *App) clearHistory(w http.ResponseWriter, r *http.Request, u User) {
+	c, _ := a.member(u, id(r))
+	var maxID uint64
+	_ = a.DB.Model(&Message{}).Where("conversation_id = ?", c.ID).Select("COALESCE(MAX(id),0)").Scan(&maxID).Error
+	check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).
+		Updates(map[string]any{"cleared_up_to": maxID, "read_id": maxID}).Error)
+	respond(w, 200, map[string]bool{"ok": true})
+}
 func (a *App) deleteConversation(w http.ResponseWriter, r *http.Request, u User) {
 	c, _ := a.member(u, id(r))
+	if r.URL.Query().Get("scope") == "self" {
+		// One-sided private-chat delete: gone from my list with history
+		// cleared for me only; the peer keeps everything. A new message
+		// brings the chat back (without the cleared history).
+		if c.Kind != "direct" {
+			fail(403, "one-sided delete is for private chats; leave the group or channel instead")
+		}
+		var maxID uint64
+		_ = a.DB.Model(&Message{}).Where("conversation_id = ?", c.ID).Select("COALESCE(MAX(id),0)").Scan(&maxID).Error
+		check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).
+			Updates(map[string]any{"cleared_up_to": maxID, "read_id": maxID, "hidden_chat": true, "pinned_at": nil}).Error)
+		respond(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if c.OwnerID != u.ID || c.Kind == "direct" {
 		fail(403, "only the owner can delete a group or channel")
 	}
