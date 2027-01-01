@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class BaamApplication : Application(), coil.SingletonImageLoader.Factory {
+class BaamApplication : Application(), coil.ImageLoaderFactory {
   override fun newImageLoader(context: Context): coil.ImageLoader {
     // Image cache: capped disk cache; entries older than 7 days are
     // pruned on startup, and the in-app clear-cache button (which wipes
