@@ -145,7 +145,7 @@ fun UserDialog(
           modifier = Modifier.fillMaxWidth(),
         )
         BadgePicker(badge) { badge = it }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           Switch(banned, { banned = it }, colors = signalSwitchColors())
           Text("بن حساب")
         }
@@ -292,7 +292,7 @@ fun RoleDialog(
       Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
         Field(name, { name = it }, "نام نقش")
         options.forEach { k ->
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(
               selected.contains(k),
               { v -> selected = if (v) selected + k else selected - k },
@@ -552,7 +552,7 @@ fun AdminExplore(vm: MessengerViewModel) {
   Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
     Field(id, { id = it }, "شناسه عددی گروه یا کانال")
     BadgePicker(badge) { badge = it }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Switch(show, { show = it }, colors = signalSwitchColors())
       Text("نمایش در اکسپلور")
     }
