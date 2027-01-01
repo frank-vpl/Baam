@@ -794,3 +794,27 @@ func TestStoryViewersOwnerOnly(t *testing.T) {
 		t.Fatal("owner story list must carry view_count=1")
 	}
 }
+
+func TestCompressImageDataShrinksLargePhoto(t *testing.T) {
+	im := image.NewRGBA(image.Rect(0, 0, 3000, 2000))
+	for y := 0; y < 2000; y++ {
+		for x := 0; x < 3000; x++ {
+			im.Set(x, y, color.RGBA{uint8(x % 251), uint8(y % 241), uint8((x + y) % 239), 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
+	}
+	out, mimeType := compressImageData(buf.Bytes(), "png", 1920)
+	if mimeType != "image/jpeg" || len(out) >= buf.Len() {
+		t.Fatalf("expected smaller jpeg, got mime=%q %d vs %d", mimeType, len(out), buf.Len())
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
+	if err != nil || format != "jpeg" || cfg.Width != 1920 {
+		t.Fatalf("unexpected output %v %q %dx%d", err, format, cfg.Width, cfg.Height)
+	}
+	if _, mimeType := compressImageData(buf.Bytes(), "gif", 1920); mimeType != "" {
+		t.Fatal("gif must stay untouched")
+	}
+}
