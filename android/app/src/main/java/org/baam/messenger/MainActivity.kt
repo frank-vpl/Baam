@@ -792,6 +792,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                     }
                   items(vm.chats, key = { it.optLong("id") }) { c ->
                     var menu by remember(c.optLong("id")) { mutableStateOf(false) }
+                    var confirmAction by remember(c.optLong("id")) { mutableStateOf<String?>(null) }
                     Box {
                       ChatTile(vm, c, onLongClick = { menu = true }) { vm.openChat(c) }
                       DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -807,6 +808,43 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                             vm.togglePinChat(c)
                           },
                         )
+                        DropdownMenuItem(
+                          text = { Text("پاک کردن تاریخچه برای من") },
+                          leadingIcon = {
+                            Icon(painterResource(R.drawable.ic_delete), contentDescription = null)
+                          },
+                          onClick = {
+                            menu = false
+                            confirmAction = "clear"
+                          },
+                        )
+                        if (c.text("kind") == "direct")
+                          DropdownMenuItem(
+                            text = { Text("حذف گفتگو برای من") },
+                            leadingIcon = {
+                              Icon(painterResource(R.drawable.ic_delete), contentDescription = null)
+                            },
+                            onClick = {
+                              menu = false
+                              confirmAction = "delete"
+                            },
+                          )
+                      }
+                      when (confirmAction) {
+                        "clear" ->
+                          ConfirmDialog(
+                            title = "پاک کردن تاریخچه؟",
+                            text = "همهٔ پیام‌ها فقط برای تو پاک می‌شوند؛ طرف مقابل همچنان آن‌ها را می‌بیند.",
+                            confirmLabel = "پاک کن",
+                            onDismiss = { confirmAction = null },
+                          ) { vm.clearHistory(c) }
+                        "delete" ->
+                          ConfirmDialog(
+                            title = "حذف گفتگو برای من؟",
+                            text = "گفتگو و تاریخچه‌اش فقط برای تو حذف می‌شود؛ طرف مقابل همچنان آن را دارد. با پیام تازه دوباره ظاهر می‌شود.",
+                            confirmLabel = "حذف کن",
+                            onDismiss = { confirmAction = null },
+                          ) { vm.deleteChatSelf(c) }
                       }
                     }
                   }
