@@ -5,7 +5,7 @@ on:
       version:
         description: Version (without v)
         required: true
-        default: '0.4.6'
+        default: '0.4.7'
       publish:
         description: Publish GitHub release
         type: boolean
@@ -209,9 +209,8 @@ jobs:
           پیام‌رسان متن‌باز فارسی و خودمیزبان: سرور Go + اپ اندروید Kotlin/Compose + نسخهٔ وب React/PWA با رابط راست‌به‌چپ و فونت وزیرمتن.
 
           ## تغییرات $VERSION
-          - نسخهٔ وب دیگر دادهٔ نمایشی نشان نمی‌دهد؛ مستقیم صفحهٔ ورود به https://api.baamapp.org باز می‌شود و پس از ورود دادهٔ واقعی حساب نمایش داده می‌شود
-          - نشست ذخیره‌شده با دامنهٔ قدیمی خودکار به سرور جدید منتقل می‌شود
-          - فایل نهایی dist نسخهٔ وب به‌صورت zip در همین ریلیز قرار گرفت
+          - حذف متن‌های اضافی نسخهٔ وب: «متصل به سرور شما» و A LITTLE CLOSER از گفتگوها، YOUR PEOPLE از مخاطبان و MAKE IT YOURS از تنظیمات
+          - حذف کادر بالای صفحهٔ کشف در نسخهٔ وب
 
           ## دانلود
           - **Baam-$VERSION-universal.apk** — اپ اندروید یونیورسال امضاشده (همهٔ معماری‌ها)
