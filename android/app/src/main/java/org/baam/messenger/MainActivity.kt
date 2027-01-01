@@ -1175,6 +1175,10 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
   var confirmDeletePhoto by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
   var showPassword by remember { mutableStateOf(false) }
+  var profileMessage by remember { mutableStateOf("") }
+  var profileError by remember { mutableStateOf("") }
+  var passwordMessage by remember { mutableStateOf("") }
+  var passwordError by remember { mutableStateOf("") }
   var oldPassword by remember { mutableStateOf("") }
   var newPassword by remember { mutableStateOf("") }
   var confirmPassword by remember { mutableStateOf("") }
@@ -1205,7 +1209,9 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Field(name, { name = it }, "نام نمایشی")
-          Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+          CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Field(username, { username = it }, "آیدی (@ سمت چپ)", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+          }
           Field(bio, { if (it.length <= 200) bio = it }, "بیو")
           Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1216,13 +1222,23 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           }
         }
       }
+      if (profileMessage.isNotEmpty())
+        Text(profileMessage, color = SignalBlue, style = MaterialTheme.typography.bodyMedium)
+      if (profileError.isNotEmpty())
+        Text(profileError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
       Button(
         onClick = {
+          profileMessage = ""; profileError = ""
           vm.launch {
-            vm.api.call("PATCH", "/me", obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio))
-            vm.me = vm.api.json("GET", "/me")
-            vm.error = "پروفایل با موفقیت ذخیره شد ✓"
-            editing = false
+            try {
+              vm.api.call("PATCH", "/me", obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio))
+              vm.me = vm.api.json("GET", "/me")
+              profileMessage = "پروفایل با موفقیت ذخیره شد ✓"
+              vm.error = profileMessage
+              editing = false
+            } catch (e: Throwable) {
+              profileError = "ذخیرهٔ پروفایل انجام نشد: " + (e.message ?: "خطا")
+            }
           }
         },
         modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -1259,7 +1275,9 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
             clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("username", "@" + user.text("username")))
             vm.error = "آیدی کپی شد ✓"
           }) {
-            Text("@" + user.text("username"), color = SignalBlue, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+              Text("@" + user.text("username"), color = SignalBlue, style = MaterialTheme.typography.titleMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr), textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
           }
         Text(user.text("email"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         if (user.text("bio").isNotBlank())
@@ -1274,7 +1292,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       Column {
         ProfileMenuRow("✏️", "ویرایش پروفایل", "نام، آیدی و بیو") { editing = true }
         HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        ProfileMenuRow("🔐", "تغییر رمز عبور", "رمز فعلی و رمز تازه") { showPassword = true }
+        ProfileMenuRow("🔐", "تغییر رمز عبور", "رمز فعلی و رمز تازه") { passwordMessage = ""; passwordError = ""; showPassword = true }
         if (vm.isAdmin) {
           HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
           ProfileMenuRow("🛠️", "پنل مدیریت", "کاربران، نقش‌ها و گزارش‌ها") { onAdmin() }
@@ -1356,17 +1374,27 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           Field(confirmPassword, { confirmPassword = it }, "تکرار رمز تازه", keyboardType = androidx.compose.ui.text.input.KeyboardType.Password)
           if (newPassword.isNotEmpty() && newPassword != confirmPassword)
             Text("رمز تازه و تکرارش یکی نیستند", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+          if (passwordError.isNotEmpty())
+            Text(passwordError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+          if (passwordMessage.isNotEmpty())
+            Text(passwordMessage, color = SignalBlue, style = MaterialTheme.typography.bodyMedium)
         }
       },
       confirmButton = {
         Button(
           onClick = {
+            passwordMessage = ""; passwordError = ""
             vm.launch {
-              vm.api.call("PATCH", "/me", obj("old_password" to oldPassword, "password" to newPassword))
-              oldPassword = ""; newPassword = ""; confirmPassword = ""
-              showPassword = false
-              vm.error = "رمز عبور تغییر کرد؛ دوباره وارد شو ✓"
-              vm.logout()
+              try {
+                vm.api.call("PATCH", "/me", obj("old_password" to oldPassword, "password" to newPassword))
+                oldPassword = ""; newPassword = ""; confirmPassword = ""
+                passwordMessage = "رمز عبور با موفقیت تغییر کرد؛ دوباره وارد شو ✓"
+                android.widget.Toast.makeText(cacheContext, passwordMessage, android.widget.Toast.LENGTH_LONG).show()
+                showPassword = false
+                vm.logout()
+              } catch (e: Throwable) {
+                passwordError = "تغییر رمز انجام نشد: " + (e.message ?: "خطا")
+              }
             }
           },
           enabled = oldPassword.isNotEmpty() && newPassword.length >= 10 && newPassword == confirmPassword,
