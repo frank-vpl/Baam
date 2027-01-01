@@ -530,8 +530,8 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         maxLines = 5,
         colors =
           TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
           ),
@@ -692,9 +692,9 @@ fun MessageBubble(
   val otherAlignment = if (rtl) Alignment.End else Alignment.Start
   val shape =
     if (mine)
-      RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 6.dp)
+      RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 5.dp)
     else
-      RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp)
+      RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 5.dp, bottomStart = 20.dp)
   val reactions = m.optJSONArray("reactions")?.objects().orEmpty()
   val liked = m.optLong("id") in vm.liked
   val haptics = LocalHapticFeedback.current
@@ -778,8 +778,8 @@ fun MessageBubble(
           shape = shape,
           color = bubbleColor,
           contentColor = contentColor,
-          shadowElevation = 2.dp,
-          tonalElevation = 1.dp,
+          shadowElevation = 0.dp,
+          tonalElevation = 0.dp,
           modifier =
             Modifier.widthIn(max = 320.dp)
               .combinedClickable(
@@ -795,7 +795,7 @@ fun MessageBubble(
               ),
         ) {
           Column(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             val sender = m.optJSONObject("sender")
@@ -2041,7 +2041,7 @@ fun RecordingBar(elapsedMs: Long, onCancel: () -> Unit, onStop: () -> Unit) {
   }
   Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
     Row(
-      Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2112,7 +2112,7 @@ fun VoicePreviewBar(file: File, onCancel: () -> Unit, onSend: () -> Unit) {
   }
   Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
     Row(
-      Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
