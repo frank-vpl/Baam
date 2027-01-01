@@ -1562,119 +1562,106 @@ fun durationLabel(ms: Long): String {
   return "%d:%02d".format(total / 60, total % 60)
 }
 
-/** Voice/music player: round play button, waveform bars, progress and time. */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+/** Voice/music player backed by the app-wide player (keeps playing outside the chat). */
 @Composable
 fun VoicePlayer(vm: MessengerViewModel, media: JSONObject, contentColor: Color) {
   val context = LocalContext.current
   val mediaId = media.optLong("id")
-  var player by remember(mediaId) { mutableStateOf<ExoPlayer?>(null) }
-  var isPlaying by remember(mediaId) { mutableStateOf(false) }
-  var position by remember(mediaId) { mutableLongStateOf(0L) }
-  var duration by remember(mediaId) { mutableLongStateOf(0L) }
-  DisposableEffect(mediaId) { onDispose { player?.release() } }
-  LaunchedEffect(player, isPlaying) {
-    while (player != null) {
-      position = player?.currentPosition ?: 0L
-      duration = player?.duration?.takeIf { it > 0 } ?: duration
-      if (player?.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-        isPlaying = false
-        position = 0L
-        player?.seekTo(0)
-        player?.pause()
+  val current = AudioPlayback.mediaId == mediaId
+  val isPlaying = current && AudioPlayback.isPlaying
+  val position = if (current) AudioPlayback.position else 0L
+  val duration = if (current) AudioPlayback.duration else 0L
+  val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+  Column(Modifier.width(270.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FilledIconButton(
+        onClick = { AudioPlayback.toggle(context, vm, media) },
+        colors =
+          IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (contentColor == Color.White) Color.White else SignalBlue,
+            contentColor = if (contentColor == Color.White) SignalBlue else Color.White,
+          ),
+        modifier = Modifier.size(48.dp),
+      ) {
+        Icon(
+          painterResource(if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play),
+          contentDescription = if (isPlaying) "توقف" else "پخش ویس",
+        )
       }
-      delay(200)
-    }
-  }
-  fun toggle() {
-    val existing = player
-    if (existing == null) {
-      player =
-        ExoPlayer.Builder(context)
-          .setMediaSourceFactory(
-            DefaultMediaSourceFactory(context)
-              .setDataSourceFactory(
-                OkHttpDataSource.Factory(vm.api.client)
-                  .setDefaultRequestProperties(
-                    mapOf("Authorization" to "Bearer ${vm.api.store.token}")
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        CompositionLocalProvider(
+          androidx.compose.ui.platform.LocalLayoutDirection provides
+            androidx.compose.ui.unit.LayoutDirection.Ltr
+        ) {
+          Row(
+            Modifier.fillMaxWidth().height(30.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+          ) {
+            val bars = 28
+            for (i in 0 until bars) {
+              val seed = ((mediaId * 31 + i * 17) % 23).toInt()
+              val height = 6 + (seed * seed % 24)
+              Box(
+                Modifier.width(3.dp)
+                  .height(height.dp)
+                  .clip(RoundedCornerShape(2.dp))
+                  .background(
+                    if (i.toFloat() / bars <= progress) contentColor
+                    else contentColor.copy(alpha = 0.35f)
                   )
               )
-          )
-          .build()
-          .apply {
-            if (mediaId > 0) setMediaItem(MediaItem.fromUri(vm.api.mediaUrl(mediaId)))
-            prepare()
-            playWhenReady = true
+            }
           }
-      isPlaying = true
-    } else if (isPlaying) {
-      existing.pause()
-      isPlaying = false
-    } else {
-      existing.play()
-      isPlaying = true
-    }
-  }
-  val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-  Row(
-    Modifier.width(250.dp).padding(vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    FilledIconButton(
-      onClick = { toggle() },
-      colors =
-        IconButtonDefaults.filledIconButtonColors(
-          containerColor = if (contentColor == Color.White) Color.White else SignalBlue,
-          contentColor = if (contentColor == Color.White) SignalBlue else Color.White,
-        ),
-      modifier = Modifier.size(48.dp),
-    ) {
-      Icon(
-        painterResource(if (isPlaying) R.drawable.ic_stop else R.drawable.ic_play),
-        contentDescription = if (isPlaying) "توقف" else "پخش ویس",
-      )
-    }
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-      // Deterministic waveform from the media id.
-      Row(
-        Modifier.fillMaxWidth().height(30.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-      ) {
-        val bars = 28
-        for (i in 0 until bars) {
-          val seed = ((mediaId * 31 + i * 17) % 23).toInt()
-          val height = 6 + (seed * seed % 24)
-          Box(
-            Modifier.width(3.dp)
-              .height(height.dp)
-              .clip(RoundedCornerShape(2.dp))
-              .background(
-                if (i.toFloat() / bars <= progress) contentColor
-                else contentColor.copy(alpha = 0.35f)
-              )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides
+              androidx.compose.ui.unit.LayoutDirection.Ltr
+          ) {
+            Text(
+              durationLabel(if (isPlaying || position > 0) position else duration) +
+                if (duration > 0) " / " + durationLabel(duration) else "",
+              style = MaterialTheme.typography.labelSmall,
+              color = contentColor.copy(alpha = 0.85f),
+            )
+          }
+          Text(
+            if (media.text("kind") == "music") media.text("name").ifBlank { "موسیقی" } else "پیام صوتی",
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor.copy(alpha = 0.7f),
+            maxLines = 1,
           )
         }
       }
-      LinearProgressIndicator(
-        progress = { progress },
-        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-        color = contentColor,
-        trackColor = contentColor.copy(alpha = 0.25f),
-      )
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(
-          durationLabel(if (isPlaying || position > 0) position else duration),
-          style = MaterialTheme.typography.labelSmall,
-          color = contentColor.copy(alpha = 0.85f),
+    }
+    CompositionLocalProvider(
+      androidx.compose.ui.platform.LocalLayoutDirection provides
+        androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+          onClick = { if (current) AudioPlayback.seekBy(-10_000) },
+          enabled = current,
+          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        ) { Text("-10s", color = contentColor) }
+        Slider(
+          value = progress,
+          onValueChange = { if (current) AudioPlayback.seekToFraction(it) },
+          enabled = current && duration > 0,
+          modifier = Modifier.weight(1f).height(28.dp),
+          colors =
+            SliderDefaults.colors(
+              thumbColor = contentColor,
+              activeTrackColor = contentColor,
+              inactiveTrackColor = contentColor.copy(alpha = 0.3f),
+            ),
         )
-        Text(
-          if (media.text("kind") == "music") media.text("name").ifBlank { "موسیقی" } else "پیام صوتی",
-          style = MaterialTheme.typography.labelSmall,
-          color = contentColor.copy(alpha = 0.7f),
-          maxLines = 1,
-        )
+        TextButton(
+          onClick = { if (current) AudioPlayback.seekBy(10_000) },
+          enabled = current,
+          contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        ) { Text("+10s", color = contentColor) }
       }
     }
   }
@@ -1917,7 +1904,8 @@ fun MessageActions(
         }
         if (!mine) ActionRow(R.drawable.ic_flag, "گزارش") { confirm = "report" }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        ActionRow(R.drawable.ic_delete, "حذف برای من", danger = true) { confirm = "self" }
+        if (chat?.text("kind") != "channel")
+          ActionRow(R.drawable.ic_delete, "حذف برای من", danger = true) { confirm = "self" }
         if (mine || allowed("delete_messages"))
           ActionRow(R.drawable.ic_delete, "حذف برای همه", danger = true) { confirm = "all" }
       }
