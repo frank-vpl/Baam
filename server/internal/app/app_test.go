@@ -498,3 +498,101 @@ func TestUploadCancelPreventsSave(t *testing.T) {
 	h.call(h.one, "DELETE", "/media/by-upload/cancel-after-1", nil, 200)
 	h.call(h.one, "GET", fmt.Sprintf("/media/%d", fid), nil, 404)
 }
+
+func TestPinChatsLimitAndForcedChannel(t *testing.T) {
+	h := setup(t)
+	channel := mid(h.call(h.owner, "POST", "/conversations", map[string]any{"kind": "channel", "title": "اجباری", "visibility": "public", "slug": "forced_test"}, 201))
+	h.call(h.one, "PUT", "/admin/forced-channel", map[string]any{"conversation_id": channel}, 403)
+	h.call(h.owner, "PUT", "/admin/forced-channel", map[string]any{"conversation_id": channel}, 200)
+	reg := h.call("", "POST", "/auth/register", map[string]string{"email": "new@example.org", "username": "newuser", "name": "New", "password": "long-password-123"}, 200)
+	token := stringField(reg, "token")
+	if !bytes.Contains(h.call(token, "GET", "/conversations", nil, 200), []byte("forced_test")) {
+		t.Fatal("new user must auto-join forced channel")
+	}
+	ids := []uint64{channel}
+	for i := 0; i < 5; i++ {
+		ids = append(ids, mid(h.call(token, "POST", "/conversations", map[string]any{"kind": "group", "title": fmt.Sprintf("g%d", i), "visibility": "private", "slug": fmt.Sprintf("pin_group_%d", i)}, 201)))
+	}
+	for _, cid := range ids[:5] {
+		h.call(token, "PUT", fmt.Sprintf("/conversations/%d/pin", cid), map[string]bool{"pinned": true}, 200)
+	}
+	h.call(token, "PUT", fmt.Sprintf("/conversations/%d/pin", ids[5]), map[string]bool{"pinned": true}, 409)
+	list := h.call(token, "GET", "/conversations", nil, 200)
+	if !bytes.Contains(list, []byte(`"pinned":true`)) {
+		t.Fatalf("pinned flag missing: %s", list)
+	}
+	h.call(token, "PUT", fmt.Sprintf("/conversations/%d/pin", ids[0]), map[string]bool{"pinned": false}, 200)
+	h.call(token, "PUT", fmt.Sprintf("/conversations/%d/pin", ids[5]), map[string]bool{"pinned": true}, 200)
+}
+
+func TestStorageS3BackendMaskedAndRoundTrip(t *testing.T) {
+	h := setup(t)
+	objects := map[string][]byte{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=ak/") {
+			w.WriteHeader(403)
+			return
+		}
+		key := strings.TrimPrefix(r.URL.Path, "/bucket/")
+		switch r.Method {
+		case http.MethodPut:
+			data, _ := io.ReadAll(r.Body)
+			objects[key] = data
+			w.WriteHeader(200)
+		case http.MethodGet:
+			data, ok := objects[key]
+			if !ok {
+				w.WriteHeader(404)
+				return
+			}
+			_, _ = w.Write(data)
+		case http.MethodDelete:
+			delete(objects, key)
+			w.WriteHeader(204)
+		}
+	}))
+	defer srv.Close()
+	body := map[string]any{"type": "s3", "endpoint": srv.URL, "region": "us-east-1", "bucket": "bucket", "access_key": "ak", "secret_key": "top-secret-value", "prefix": "baam", "path_style": true}
+	out := h.call(h.owner, "PUT", "/admin/storage", body, 200)
+	if bytes.Contains(out, []byte("top-secret-value")) || !bytes.Contains(out, []byte(`"secret_key_set":true`)) {
+		t.Fatalf("secret must be masked: %s", out)
+	}
+	var setting Setting
+	if e := h.a.DB.First(&setting, 3).Error; e != nil || strings.Contains(setting.Value, "top-secret-value") {
+		t.Fatal("storage secret must be sealed at rest")
+	}
+	// Upload a document; it must land on S3, not local disk, and download back.
+	var buf bytes.Buffer
+	mp := multipart.NewWriter(&buf)
+	part, _ := mp.CreateFormFile("file", "note.txt")
+	_, _ = part.Write([]byte("hello storage"))
+	_ = mp.Close()
+	r := httptest.NewRequest("POST", "/v1/media?kind=document", &buf)
+	r.Header.Set("Authorization", "Bearer "+h.one)
+	r.Header.Set("Content-Type", mp.FormDataContentType())
+	w := httptest.NewRecorder()
+	h.a.Handler().ServeHTTP(w, r)
+	if w.Code != 201 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body.String())
+	}
+	fid := mid(w.Body.Bytes())
+	var m Media
+	if e := h.a.DB.First(&m, fid).Error; e != nil || m.StorageID == "" || m.StorageID == "local" {
+		t.Fatalf("media must record remote backend: %+v %v", m, e)
+	}
+	if _, e := os.Stat(filepath.Join(h.a.Config.Storage, m.Path)); !os.IsNotExist(e) {
+		t.Fatal("remote file must not stay on local disk")
+	}
+	got := h.call(h.one, "GET", fmt.Sprintf("/media/%d", fid), nil, 200)
+	if string(got) != "hello storage" {
+		t.Fatalf("download mismatch: %q", got)
+	}
+	h.call(h.one, "DELETE", fmt.Sprintf("/media/%d", fid), nil, 200)
+	for key := range objects {
+		if strings.Contains(key, m.Path) {
+			t.Fatal("deleted media must be removed from S3")
+		}
+	}
+	// Switching back to local keeps working for new files.
+	h.call(h.owner, "PUT", "/admin/storage", map[string]any{"type": "local"}, 200)
+}
