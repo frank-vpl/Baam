@@ -24,14 +24,13 @@ import org.json.JSONObject
 fun StoriesScreen(vm: MessengerViewModel) {
   var audience by remember { mutableStateOf("public") }
   var caption by remember { mutableStateOf("") }
-  var download by remember { mutableStateOf<JSONObject?>(null) }
+  var viewerAuthor by remember { mutableStateOf<Int?>(null) }
   var deleteStory by remember { mutableStateOf<JSONObject?>(null) }
-  val downloader =
-    rememberLauncherForActivityResult(
-      ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-      val m = download
-      if (uri != null && m != null) vm.launch { vm.api.download(m, uri) }
+  val groups =
+    remember(vm.storyList) {
+      vm.storyList.groupBy { it.optLong("user_id") }.values.map { xs ->
+        xs.sortedBy { it.optLong("id") }
+      }
     }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -47,84 +46,140 @@ fun StoriesScreen(vm: MessengerViewModel) {
           )
           vm.storyList = vm.api.list("/stories")
           caption = ""
+          vm.error = "استوری منتشر شد"
         }
     }
   LaunchedEffect(Unit) { vm.loadStories() }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-    Field(caption, { caption = it }, "کپشن استوری")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      FilterChip(audience == "public", { audience = "public" }, label = { Text("عمومی") }, colors = signalChipColors())
-      FilterChip(audience == "contacts", { audience = "contacts" }, label = { Text("مخاطبان من") }, colors = signalChipColors())
-      TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }, enabled = !vm.busy) {
-        Text("استوری تازه")
-      }
-    }
-    if (vm.storyList.isNotEmpty()) {
-      LazyRow(
-        contentPadding = PaddingValues(vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-      ) {
-        item {
-          Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
-            Box(contentAlignment = Alignment.BottomEnd) {
-              Avatar(vm, vm.me?.optJSONObject("user")?.text("name").orEmpty(),
-                vm.me?.optJSONObject("user")?.optLong("avatar_id") ?: 0, 64)
-              Surface(shape = CircleShape, color = SignalBlue, modifier = Modifier.size(22.dp)) {
-                Icon(painterResource(R.drawable.ic_add), contentDescription = "استوری تازه",
-                  tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.padding(3.dp))
-              }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text("استوری تو", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-          }
-        }
-        items(vm.storyList, key = { "ring-${it.optLong("id")}" }) { story ->
-          val author = story.optJSONObject("author")
-          Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
-            Box(
-              Modifier.size(64.dp).clip(CircleShape)
-                .border(2.5.dp, SignalBlue, CircleShape).padding(3.dp)
-            ) {
-              Avatar(vm, author?.text("name").orEmpty(), author?.optLong("avatar_id") ?: 0, 58)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(author?.text("name").orEmpty(), style = MaterialTheme.typography.labelMedium,
-              maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-      }
-    }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-      items(vm.storyList, key = { it.optLong("id") }) { story ->
-        ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val author = story.optJSONObject("author")
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Avatar(vm, author?.text("name").orEmpty(), author?.optLong("avatar_id") ?: 0)
-              Text(author?.text("name").orEmpty())
-              Badge(author?.text("badge").orEmpty())
-            }
-            story.optJSONObject("media")?.let {
-              MediaTile(vm, it, onDownload = { m ->
-                download = m
-                downloader.launch(m.text("name"))
-              })
-            }
-            Text(story.text("caption"))
-            Text(
-              "تا ۲۴ ساعت · " + if (story.text("audience") == "public") "عمومی" else "مخاطبان",
-              style = MaterialTheme.typography.labelSmall,
+    Spacer(Modifier.height(8.dp))
+    LazyRow(
+      contentPadding = PaddingValues(vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      item {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier =
+            Modifier.width(72.dp).clickable { picker.launch(arrayOf("image/*", "video/*")) },
+        ) {
+          Box(contentAlignment = Alignment.BottomEnd) {
+            Avatar(
+              vm,
+              vm.me?.optJSONObject("user")?.text("name").orEmpty(),
+              vm.me?.optJSONObject("user")?.optLong("avatar_id") ?: 0,
+              64,
             )
-            if (story.optLong("user_id") == vm.userId)
-              TextButton(onClick = { deleteStory = story }) { Text("حذف استوری") }
+            Surface(shape = CircleShape, color = SignalBlue, modifier = Modifier.size(22.dp)) {
+              Icon(
+                painterResource(R.drawable.ic_add),
+                contentDescription = "استوری تازه",
+                tint = Color.White,
+                modifier = Modifier.padding(3.dp),
+              )
+            }
           }
+          Spacer(Modifier.height(4.dp))
+          Text("استوری تو", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
       }
-      item { TextButton(onClick = { vm.loadStories(true) }) { Text("استوری‌های بیشتر") } }
+      items(groups.indices.toList(), key = { groups[it].first().optLong("user_id") }) { gi ->
+        val story = groups[gi].last()
+        val author = story.optJSONObject("author")
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier.width(72.dp).clickable { viewerAuthor = gi },
+        ) {
+          Box(
+            Modifier.size(66.dp)
+              .clip(CircleShape)
+              .border(2.5.dp, SignalBlue, CircleShape)
+              .padding(3.dp)
+          ) {
+            Avatar(vm, author?.text("name").orEmpty(), author?.optLong("avatar_id") ?: 0, 58)
+          }
+          Spacer(Modifier.height(4.dp))
+          Text(
+            author?.text("name").orEmpty(),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (groups[gi].size > 1)
+            Text(
+              "${groups[gi].size} استوری",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+      }
     }
+    if (groups.isEmpty())
+      Text(
+        "هنوز استوری‌ای نیست؛ با دکمهٔ + عکس، ویدیو یا متن منتشر کن.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 12.dp),
+      )
+    Field(caption, { caption = it }, "متن یا کپشن استوری")
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      FilterChip(
+        audience == "public",
+        { audience = "public" },
+        label = { Text("عمومی") },
+        colors = signalChipColors(),
+      )
+      FilterChip(
+        audience == "contacts",
+        { audience = "contacts" },
+        label = { Text("مخاطبان من") },
+        colors = signalChipColors(),
+      )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(
+        onClick = { picker.launch(arrayOf("image/*", "video/*")) },
+        enabled = !vm.busy,
+        modifier = Modifier.weight(1f),
+      ) {
+        Text("عکس یا ویدیو")
+      }
+      OutlinedButton(
+        onClick = {
+          vm.launch {
+            vm.api.call(
+              "POST",
+              "/stories",
+              obj("media_id" to 0, "caption" to caption, "audience" to audience),
+            )
+            vm.storyList = vm.api.list("/stories")
+            caption = ""
+            vm.error = "استوری متنی منتشر شد"
+          }
+        },
+        enabled = !vm.busy && caption.isNotBlank(),
+        modifier = Modifier.weight(1f),
+      ) {
+        Text("استوری متنی")
+      }
+    }
+    Text(
+      "روی آواتار هر نفر بزن تا استوری‌هایش مثل تلگرام و واتس‌اپ پشت سر هم پخش شوند.",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(top = 12.dp),
+    )
+    TextButton(onClick = { vm.loadStories(true) }) { Text("استوری‌های بیشتر") }
+  }
+  viewerAuthor?.let { start ->
+    StoryViewer(
+      vm,
+      groups,
+      start,
+      onClose = { viewerAuthor = null },
+      onDelete = { deleteStory = it },
+    )
   }
   deleteStory?.let { story ->
     ConfirmDialog(
@@ -136,9 +191,218 @@ fun StoriesScreen(vm: MessengerViewModel) {
       vm.launch {
         vm.api.call("DELETE", "/stories/${story.optLong("id")}")
         vm.storyList = vm.api.list("/stories")
+        viewerAuthor = null
       }
     }
   }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun StoryViewer(
+  vm: MessengerViewModel,
+  groups: List<List<JSONObject>>,
+  startAuthor: Int,
+  onClose: () -> Unit,
+  onDelete: (JSONObject) -> Unit,
+) {
+  var authorIdx by remember { mutableIntStateOf(startAuthor.coerceIn(0, groups.lastIndex)) }
+  var storyIdx by remember { mutableIntStateOf(0) }
+  var progress by remember { mutableFloatStateOf(0f) }
+  var paused by remember { mutableStateOf(false) }
+  val stories = groups.getOrNull(authorIdx).orEmpty()
+  val story = stories.getOrNull(storyIdx) ?: return
+  val media = story.optJSONObject("media")
+  val kind = story.text("kind").ifBlank { media?.text("kind").orEmpty() }
+  fun next() {
+    if (storyIdx < stories.lastIndex) storyIdx++
+    else if (authorIdx < groups.lastIndex) {
+      authorIdx++
+      storyIdx = 0
+    } else onClose()
+  }
+  fun previous() {
+    if (storyIdx > 0) storyIdx--
+    else if (authorIdx > 0) {
+      authorIdx--
+      storyIdx = groups[authorIdx].lastIndex
+    }
+  }
+  LaunchedEffect(story.optLong("id")) { progress = 0f }
+  LaunchedEffect(story.optLong("id"), paused, kind) {
+    if (kind == "video") return@LaunchedEffect
+    val totalMs = 5000L
+    var elapsed = (progress * totalMs).toLong()
+    while (!paused && elapsed < totalMs) {
+      kotlinx.coroutines.delay(50)
+      elapsed += 50
+      progress = elapsed.toFloat() / totalMs
+    }
+    if (!paused && elapsed >= totalMs) next()
+  }
+  androidx.compose.ui.window.Dialog(
+    onDismissRequest = onClose,
+    properties =
+      androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+      when {
+        kind == "video" && media != null ->
+          StoryVideo(vm, media, paused, { progress = it }) { if (!paused) next() }
+        kind == "image" && media != null ->
+          coil.compose.AsyncImage(
+            coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+              .data(vm.api.mediaUrl(media.optLong("id")))
+              .addHeader("Authorization", "Bearer " + vm.api.store.token)
+              .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+              .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+              .build(),
+            contentDescription = story.text("caption"),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+          )
+        else ->
+          Box(
+            Modifier.fillMaxSize()
+              .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                  listOf(SignalBlue, Color(0xFF123B73))
+                )
+              )
+              .padding(32.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              story.text("caption"),
+              color = Color.White,
+              style = MaterialTheme.typography.headlineMedium,
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+          }
+      }
+      // Tap zones: right = previous, left = next (RTL reading direction).
+      Row(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxHeight().clickable { next() })
+        Box(Modifier.weight(1f).fillMaxHeight().clickable { previous() })
+      }
+      Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          stories.indices.forEach { i ->
+            LinearProgressIndicator(
+              progress = {
+                when {
+                  i < storyIdx -> 1f
+                  i == storyIdx -> progress
+                  else -> 0f
+                }
+              },
+              modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)),
+              color = Color.White,
+              trackColor = Color.White.copy(alpha = 0.35f),
+            )
+          }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          val author = story.optJSONObject("author")
+          Avatar(vm, author?.text("name").orEmpty(), author?.optLong("avatar_id") ?: 0, 40)
+          Spacer(Modifier.width(10.dp))
+          Column(Modifier.weight(1f)) {
+            Text(author?.text("name").orEmpty(), color = Color.White)
+            Text(
+              story.text("created_at").take(16).replace('T', ' '),
+              color = Color.White.copy(alpha = 0.75f),
+              style = MaterialTheme.typography.labelSmall,
+            )
+          }
+          TextButton(onClick = { paused = !paused }) {
+            Text(if (paused) "ادامه" else "توقف", color = Color.White)
+          }
+          if (story.optLong("user_id") == vm.userId)
+            TextButton(onClick = { onDelete(story) }) { Text("حذف", color = Color.White) }
+          FilledIconButton(
+            onClick = onClose,
+            colors =
+              IconButtonDefaults.filledIconButtonColors(
+                containerColor = Color.Black.copy(alpha = 0.45f),
+                contentColor = Color.White,
+              ),
+          ) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = "بستن استوری")
+          }
+        }
+      }
+      if (kind != "text" && story.text("caption").isNotBlank())
+        Surface(
+          color = Color.Black.copy(alpha = 0.55f),
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier.align(Alignment.BottomCenter).padding(18.dp),
+        ) {
+          Text(
+            story.text("caption"),
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+          )
+        }
+    }
+  }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun StoryVideo(
+  vm: MessengerViewModel,
+  media: JSONObject,
+  paused: Boolean,
+  onProgress: (Float) -> Unit,
+  onEnded: () -> Unit,
+) {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val mediaId = media.optLong("id")
+  val player =
+    remember(mediaId) {
+      androidx.media3.exoplayer.ExoPlayer.Builder(context)
+        .setMediaSourceFactory(
+          androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(
+              androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(vm.api.client)
+                .setDefaultRequestProperties(
+                  mapOf("Authorization" to "Bearer ${vm.api.store.token}")
+                )
+            )
+        )
+        .build()
+        .apply {
+          setMediaItem(
+            androidx.media3.common.MediaItem.fromUri(vm.api.mediaUrl(mediaId))
+          )
+          prepare()
+          playWhenReady = true
+        }
+    }
+  DisposableEffect(player) { onDispose { player.release() } }
+  LaunchedEffect(paused) { player.playWhenReady = !paused }
+  LaunchedEffect(player) {
+    while (true) {
+      val d = player.duration
+      if (d > 0) onProgress((player.currentPosition.toFloat() / d).coerceIn(0f, 1f))
+      if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+        onEnded()
+        break
+      }
+      kotlinx.coroutines.delay(200)
+    }
+  }
+  androidx.compose.ui.viewinterop.AndroidView(
+    factory = {
+      androidx.media3.ui.PlayerView(it).apply {
+        this.player = player
+        useController = false
+      }
+    },
+    update = { it.player = player },
+    modifier = Modifier.fillMaxSize(),
+  )
 }
 
 @Composable
