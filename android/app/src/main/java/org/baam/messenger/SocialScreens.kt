@@ -457,6 +457,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var identity by remember { mutableStateOf("") }
   var deleteConfirm by remember { mutableStateOf(false) }
   var leaveConfirm by remember { mutableStateOf(false) }
+  var clearConfirm by remember { mutableStateOf(false) }
+  var deleteSelfConfirm by remember { mutableStateOf(false) }
   var deletePhotoConfirm by remember { mutableStateOf(false) }
   var blockConfirm by remember { mutableStateOf(false) }
   var reportConfirm by remember { mutableStateOf(false) }
@@ -719,7 +721,18 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
         item {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!isOwner)
+            OutlinedButton(
+              onClick = { clearConfirm = true },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(26.dp),
+            ) { Text("پاک کردن تاریخچه برای من") }
+            if (direct)
+              OutlinedButton(
+                onClick = { deleteSelfConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+              ) { Text("حذف گفتگو برای من") }
+            if (!direct && !isOwner)
               OutlinedButton(
                 onClick = { leaveConfirm = true },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -791,6 +804,20 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         vm.refreshLists()
       }
     }
+  if (clearConfirm)
+    ConfirmDialog(
+      title = "پاک کردن تاریخچه؟",
+      text = "همهٔ پیام‌ها فقط برای تو پاک می‌شوند؛ دیگران همچنان آن‌ها را می‌بینند.",
+      confirmLabel = "پاک کن",
+      onDismiss = { clearConfirm = false },
+    ) { vm.clearHistory(c) }
+  if (deleteSelfConfirm)
+    ConfirmDialog(
+      title = "حذف گفتگو برای من؟",
+      text = "گفتگو و تاریخچه‌اش فقط برای تو حذف می‌شود؛ طرف مقابل همچنان آن را دارد.",
+      confirmLabel = "حذف کن",
+      onDismiss = { deleteSelfConfirm = false },
+    ) { vm.deleteChatSelf(c) }
   if (leaveConfirm)
     ConfirmDialog(
       title = "خروج از گفتگو؟",
