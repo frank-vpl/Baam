@@ -657,7 +657,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
   var create by remember { mutableStateOf(false) }
   var search by remember { mutableStateOf("") }
   var declineInvite by remember { mutableStateOf<JSONObject?>(null) }
-  LaunchedEffect(Unit) { runCatching { vm.loadStories() } }
+  LaunchedEffect(Unit) { runCatching { vm.loadStories(); vm.loadContacts() } }
   Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
       Header(
@@ -706,12 +706,13 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                   Spacer(Modifier.width(6.dp))
                   Text("جستجوی گروه و کانال عمومی")
                 }
-              if (search.isBlank() && vm.storyList.isNotEmpty()) {
+              val homeStories = vm.storyList.filter { it.optLong("user_id") == vm.userId || vm.contacts.any { c -> c.optLong("id") == it.optLong("user_id") } }
+              if (search.isBlank() && homeStories.isNotEmpty()) {
                 LazyRow(
                   contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                   horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                  items(vm.storyList, key = { "story-${it.optLong("id")}" }) { story ->
+                  items(homeStories, key = { "story-${it.optLong("id")}" }) { story ->
                     val author = story.optJSONObject("author")
                     Column(
                       horizontalAlignment = Alignment.CenterHorizontally,
@@ -862,11 +863,28 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
           1 -> StoriesScreen(vm)
           2 -> {
             LaunchedEffect(Unit) { vm.loadExplore() }
+            var exploreQuery by remember { mutableStateOf("") }
+            var exploreKind by remember { mutableStateOf("all") }
             val exploreState = rememberLazyListState()
             InfiniteScrollEffect(exploreState, vm.explore.size) { vm.loadExplore(true) }
-            LazyColumn(state = exploreState) {
-              items(vm.explore, key = { it.optLong("id") }) { c ->
-                ChatTile(vm, c) { vm.join(c.text("slug")) }
+            val shownExplore = vm.explore.filter { c ->
+              (exploreKind == "all" || c.text("kind") == exploreKind) &&
+                (exploreQuery.isBlank() || c.text("title").contains(exploreQuery, true) || c.text("slug").contains(exploreQuery, true) || c.text("bio").contains(exploreQuery, true))
+            }
+            Column(Modifier.fillMaxSize()) {
+              Text("اکسپلور", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+              TextField(value = exploreQuery, onValueChange = { exploreQuery = it }, placeholder = { Text("جستجوی کانال و گروه") }, leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+              Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "همه", "channel" to "کانال‌ها", "group" to "گروه‌ها").forEach { (key, label) ->
+                  FilterChip(selected = exploreKind == key, onClick = { exploreKind = key }, label = { Text(label) }, colors = signalChipColors())
+                }
+              }
+              if (shownExplore.isEmpty())
+                Text("چیزی پیدا نشد.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+              LazyColumn(state = exploreState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+                items(shownExplore, key = { it.optLong("id") }) { c ->
+                  ChatTile(vm, c) { vm.join(c.text("slug")) }
+                }
               }
             }
           }
