@@ -211,6 +211,13 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 	exemptConversations := func(db *gorm.DB) *gorm.DB {
 		return db.Model(&Conversation{}).Select("id").Where("cleanup_exempt = ?", true)
 	}
+	// Profile images and group/channel avatars are never bulk-deleted.
+	userAvatars := func(db *gorm.DB) *gorm.DB {
+		return db.Table("users").Select("avatar_id").Where("avatar_id IS NOT NULL")
+	}
+	conversationAvatars := func(db *gorm.DB) *gorm.DB {
+		return db.Table("conversations").Select("avatar_id").Where("avatar_id IS NOT NULL")
+	}
 	exemptMedia := func(db *gorm.DB) *gorm.DB {
 		return db.Table("attachments").Select("attachments.media_id").
 			Joins("JOIN messages ON messages.id = attachments.message_id").
@@ -222,7 +229,7 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 		}
 	}
 	if mode == "files" || mode == "both" {
-		q := a.DB.Model(&Media{}).Where("purpose = ? AND created_at < ? AND removed = ? AND id NOT IN (?) AND id NOT IN (?)", "attachment", cutoff, false, a.DB.Model(&Attachment{}).Select("media_id").Where("message_id IN (?)", a.DB.Model(&Message{}).Select("id").Where("created_at >= ?", cutoff)), exemptMedia(a.DB))
+		q := a.DB.Model(&Media{}).Where("purpose = ? AND created_at < ? AND removed = ? AND id NOT IN (?) AND id NOT IN (?) AND id NOT IN (?) AND id NOT IN (?)", "attachment", cutoff, false, userAvatars(a.DB), conversationAvatars(a.DB), a.DB.Model(&Attachment{}).Select("media_id").Where("message_id IN (?)", a.DB.Model(&Message{}).Select("id").Where("created_at >= ?", cutoff)), exemptMedia(a.DB))
 		if e := q.Count(&result.Files).Error; e != nil {
 			return result, e
 		}
@@ -288,6 +295,18 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 						return e
 					}
 					if exempt > 0 {
+						return nil
+					}
+					var avatar int64
+					if e := tx.Table("users").Where("avatar_id = ?", m.ID).Count(&avatar).Error; e != nil {
+						return e
+					}
+					if avatar == 0 {
+						if e := tx.Table("conversations").Where("avatar_id = ?", m.ID).Count(&avatar).Error; e != nil {
+							return e
+						}
+					}
+					if avatar > 0 {
 						return nil
 					}
 					return tx.Model(&current).Updates(map[string]any{"removed": true, "retained": false}).Error
