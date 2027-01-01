@@ -2072,3 +2072,26 @@ func TestPerChatMuteAndSoundMute(t *testing.T) {
 		t.Fatal("sound_muted must persist independently of muted", member, e)
 	}
 }
+
+func TestUserSearchPartialCaseAndAt(t *testing.T) {
+	h := setup(t)
+	// Partial, upper-case and @-prefixed queries all find bob.
+	for _, q := range []string{"bo", "BO", "@bob", "%20@BoB%20", "bob"} {
+		var users []map[string]any
+		_ = json.Unmarshal(h.call(h.one, "GET", "/users/search?q="+q, nil, 200), &users)
+		found := false
+		for _, u := range users {
+			if u["username"] == "bob" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("user search must find bob for", q, users)
+		}
+	}
+	// Lookup tolerates spaces/@/case too.
+	one := object(h.call(h.one, "GET", "/users/lookup?identity=%20@BOB", nil, 200))
+	if one["username"] != "bob" {
+		t.Fatal("lookup must resolve @BOB", one)
+	}
+}
