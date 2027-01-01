@@ -368,6 +368,22 @@ func (a *App) setAvatar(w http.ResponseWriter, r *http.Request, u User) {
 	check(a.DB.First(&u, u.ID).Error)
 	respond(w, 200, u)
 }
+// deleteMedia removes an uploaded-but-unsent file immediately (the client
+// calls it when the user cancels an attachment after upload finished).
+// Referenced media (message/avatar/story) can never be deleted this way;
+// anything still orphaned is also swept after 24h by sweep().
+func (a *App) deleteMedia(w http.ResponseWriter, r *http.Request, u User) {
+	var m Media
+	if a.DB.Where("id = ? AND owner_id = ?", id(r), u.ID).First(&m).Error != nil {
+		fail(404, "media not found")
+	}
+	if mediaReferenced(a.DB, m.ID) || m.Retained {
+		fail(409, "media is in use")
+	}
+	check(a.DB.Delete(&Media{}, m.ID).Error)
+	_ = os.Remove(filepath.Join(a.Config.Storage, m.Path))
+	respond(w, 200, map[string]bool{"ok": true})
+}
 func mediaReferenced(tx *gorm.DB, mid uint64) bool {
 	var n int64
 	for _, model := range []any{&User{}, &Conversation{}} {
