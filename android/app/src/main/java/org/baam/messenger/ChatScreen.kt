@@ -581,7 +581,7 @@ fun MessageBubble(
           ) {
             val sender = m.optJSONObject("sender")
             if (!mine && sender != null)
-              Row(verticalAlignment = Alignment.CenterVertically) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                   sender.text("name"),
                   style = MaterialTheme.typography.labelLarge,
@@ -599,7 +599,7 @@ fun MessageBubble(
               )
             } else {
               if (!m.isNull("forward_id"))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                   Icon(
                     painterResource(R.drawable.ic_share),
                     contentDescription = null,
@@ -1224,7 +1224,7 @@ fun MessageActions(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
     title = {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("پیام", modifier = Modifier.weight(1f))
         FilledIconButton(
           onClick = {
