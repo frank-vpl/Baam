@@ -15,6 +15,10 @@ import (
 func (a *App) contacts(w http.ResponseWriter, r *http.Request, u User) {
 	var users []User
 	q := a.DB.Where("id IN (?)", a.DB.Model(&Contact{}).Select("user_id").Where("owner_id = ?", u.ID)).Order("id ASC").Limit(limit(r))
+	if search := normalizeIdentity(r.URL.Query().Get("q")); search != "" {
+		like := "%" + search + "%"
+		q = q.Where("LOWER(username) LIKE ? OR LOWER(name) LIKE ?", like, like)
+	}
 	if v := cursor(r, "after"); v > 0 {
 		q = q.Where("id > ?", v)
 	}
