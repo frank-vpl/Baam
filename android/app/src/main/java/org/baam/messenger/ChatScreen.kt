@@ -555,11 +555,18 @@ fun MessageBubble(
     if (highlighted) Color.Black
     else if (mine) Color.White
     else MaterialTheme.colorScheme.onSecondaryContainer
+  val rtl =
+    androidx.compose.ui.platform.LocalLayoutDirection.current ==
+      androidx.compose.ui.unit.LayoutDirection.Rtl
+  // Own messages on the right, others on the left (in RTL that is
+  // Start/End respectively; in LTR it is the reverse).
+  val ownAlignment = if (rtl) Alignment.Start else Alignment.End
+  val otherAlignment = if (rtl) Alignment.End else Alignment.Start
   val shape =
     if (mine)
-      RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp)
-    else
       RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 6.dp)
+    else
+      RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp)
   val reactions = m.optJSONArray("reactions")?.objects().orEmpty()
   val liked = m.optLong("id") in vm.liked
   val haptics = LocalHapticFeedback.current
@@ -631,7 +638,7 @@ fun MessageBubble(
           }
         }
         .padding(bottom = if (reactions.isNotEmpty()) 12.dp else 0.dp),
-      horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+      horizontalAlignment = if (mine) ownAlignment else otherAlignment,
     ) {
       Box {
         Surface(
@@ -782,7 +789,7 @@ fun MessageBubble(
         // Reaction chips float on the bubble's lower edge; tapping toggles.
         if (reactions.isNotEmpty())
           Row(
-            Modifier.align(if (mine) Alignment.BottomStart else Alignment.BottomEnd)
+            Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart)
               .offset(y = 12.dp)
               .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
