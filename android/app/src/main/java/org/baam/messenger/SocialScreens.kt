@@ -244,6 +244,10 @@ fun StoryViewer(
   var storyIdx by remember { mutableIntStateOf(0) }
   var progress by remember { mutableFloatStateOf(0f) }
   var paused by remember { mutableStateOf(false) }
+  var showViewers by remember { mutableStateOf(false) }
+  var viewers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var viewersLoading by remember { mutableStateOf(false) }
+  var viewersEnd by remember { mutableStateOf(false) }
   val stories = groups.getOrNull(authorIdx).orEmpty()
   val story = stories.getOrNull(storyIdx) ?: return
   val media = story.optJSONObject("media")
@@ -262,7 +266,14 @@ fun StoryViewer(
       storyIdx = groups[authorIdx].lastIndex
     }
   }
-  LaunchedEffect(story.optLong("id")) { progress = 0f }
+  LaunchedEffect(story.optLong("id")) {
+    progress = 0f
+    showViewers = false
+    viewers = emptyList()
+    viewersEnd = false
+    if (story.optLong("user_id") != vm.userId)
+      runCatching { vm.api.call("POST", "/stories/${story.optLong("id")}/view") }
+  }
   LaunchedEffect(story.optLong("id"), paused, kind) {
     if (kind == "video") return@LaunchedEffect
     val totalMs = 5000L
@@ -352,8 +363,19 @@ fun StoryViewer(
           TextButton(onClick = { paused = !paused }) {
             Text(if (paused) "ادامه" else "توقف", color = Color.White)
           }
-          if (story.optLong("user_id") == vm.userId)
+          if (story.optLong("user_id") == vm.userId) {
+            TextButton(onClick = { paused = true; showViewers = true }) {
+              Icon(
+                painterResource(R.drawable.ic_eye),
+                contentDescription = "بینندگان استوری",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(compactCount(story.optLong("view_count")), color = Color.White)
+            }
             TextButton(onClick = { onDelete(story) }) { Text("حذف", color = Color.White) }
+          }
           FilledIconButton(
             onClick = onClose,
             colors =
@@ -366,6 +388,56 @@ fun StoryViewer(
           }
         }
       }
+      if (showViewers && story.optLong("user_id") == vm.userId)
+        AlertDialog(
+          onDismissRequest = { showViewers = false; paused = false },
+          shape = RoundedCornerShape(28.dp),
+          title = { Text("بینندگان استوری") },
+          text = {
+            Column(
+              Modifier.verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              if (viewers.isEmpty() && !viewersLoading) Text("هنوز کسی این استوری را ندیده است.")
+              viewers.forEach { viewer ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Avatar(vm, viewer.text("name"), viewer.optLong("avatar_id"), 40)
+                  Spacer(Modifier.width(12.dp))
+                  Column {
+                    Text(
+                      viewer.text("name").ifBlank { viewer.text("username") },
+                      style = MaterialTheme.typography.titleSmall,
+                    )
+                    UsernameText(
+                      viewer.text("username"),
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+              if (viewersLoading) Text("در حال بارگذاری…", style = MaterialTheme.typography.bodySmall)
+              LaunchedEffect(viewers.size, showViewers) {
+                if (showViewers && !viewersLoading && !viewersEnd) {
+                  viewersLoading = true
+                  vm.launch {
+                    try {
+                      val after = viewers.lastOrNull()?.optLong("id") ?: 0
+                      val more =
+                        vm.api.list("/stories/${story.optLong("id")}/viewers?after=$after&limit=50")
+                      viewers = (viewers + more).distinctBy { it.optLong("id") }
+                      if (more.size < 50) viewersEnd = true
+                    } finally {
+                      viewersLoading = false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          confirmButton = {
+            TextButton(onClick = { showViewers = false; paused = false }) { Text("بستن") }
+          },
+        )
       if (kind != "text" && story.text("caption").isNotBlank())
         Surface(
           color = Color.Black.copy(alpha = 0.55f),
