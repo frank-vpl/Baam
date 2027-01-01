@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -235,9 +236,16 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               color = SignalBlue,
               style = MaterialTheme.typography.bodyMedium,
             )
-            if (direct) {
+            if (direct && peer != null) {
               Text(
-                peer?.text("bio").orEmpty().ifBlank { "بیویی ثبت نشده است." },
+                presenceLabel(peer.optBoolean("online"), peer.text("last_seen_at")),
+                color =
+                  if (peer.optBoolean("online")) Color(0xFF2E9E5B)
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              Text(
+                peer.text("bio").ifBlank { "بیویی ثبت نشده است." },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
               )
