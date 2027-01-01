@@ -227,7 +227,11 @@ func (a *App) messageViews(ms []Message, u User) []map[string]any {
 			if media, ok := mediaOf[m.ID]; ok {
 				view["media"] = media
 			}
-			view["reactions"] = reactionsOf[m.ID]
+			if rs, ok := reactionsOf[m.ID]; ok {
+				view["reactions"] = rs
+			} else {
+				view["reactions"] = []reactionCount{}
+			}
 			if poll, ok := pollsOf[m.ID]; ok {
 				view["poll"] = poll
 			}
