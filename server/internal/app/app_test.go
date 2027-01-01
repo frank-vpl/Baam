@@ -596,3 +596,25 @@ func TestStorageS3BackendMaskedAndRoundTrip(t *testing.T) {
 	// Switching back to local keeps working for new files.
 	h.call(h.owner, "PUT", "/admin/storage", map[string]any{"type": "local"}, 200)
 }
+
+func TestTextStoryAndDailyRoleLimit(t *testing.T) {
+	h := setup(t)
+	// Member role: at most 2 stories per day.
+	var role Role
+	if e := h.a.DB.First(&role, 2).Error; e != nil {
+		t.Fatal(e)
+	}
+	role.Limits = `{"story_daily":2}`
+	if e := h.a.DB.Save(&role).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.call(h.one, "POST", "/stories", map[string]any{"media_id": 0, "caption": "سلام دنیا", "audience": "public"}, 201)
+	h.call(h.one, "POST", "/stories", map[string]any{"media_id": 0, "caption": "دومی", "audience": "contacts"}, 201)
+	h.call(h.one, "POST", "/stories", map[string]any{"media_id": 0, "caption": "سومی", "audience": "public"}, 429)
+	list := h.call(h.two, "GET", "/stories", nil, 200)
+	if !bytes.Contains(list, []byte(`"kind":"text"`)) || !bytes.Contains(list, []byte("سلام دنیا")) {
+		t.Fatalf("text story must be listed: %s", list)
+	}
+	// Empty text story is invalid; owner is not capped by the member limit.
+	h.call(h.owner, "POST", "/stories", map[string]any{"media_id": 0, "caption": " ", "audience": "public"}, 400)
+}
