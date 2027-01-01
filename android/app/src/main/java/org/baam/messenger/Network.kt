@@ -139,6 +139,7 @@ fun persianServerError(raw: String, code: Int): String {
     e.contains("storage connection") || e.contains("storage upload") -> "اتصال به ذخیره‌سازی ناموفق بود؛ اطلاعات FTP/S3 را بررسی کنید"
     e.contains("invalid storage") -> "تنظیمات ذخیره‌سازی معتبر نیست"
     e.contains("story daily limit") -> "سقف استوری روزانهٔ نقش تو پر شده است"
+    e.contains("edit window expired") -> "مهلت ویرایش این پیام تمام شده است؛ حذف همیشه ممکن است"
     e.contains("pin limit") -> "حداکثر ۵ گفتگو می‌توانید سنجاق کنید"
     e.contains("forced channel") -> "کانال عضویت اجباری باید یک کانال باشد"
     e.contains("invalid credentials") -> "ایمیل یا رمز عبور اشتباه است"
