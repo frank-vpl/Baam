@@ -449,6 +449,29 @@ func TestReportReasonEncryptionAndAccess(t *testing.T) {
 	if len(reports) != 1 || reports[0].Reason != "گزارش خصوصی" {
 		t.Fatal("admin cannot read report")
 	}
+	// Delete one report: gone for good, target untouched, second delete 404,
+	// and a plain user may not delete or clear reports.
+	h.call(h.two, "DELETE", fmt.Sprintf("/admin/reports/%d", reports[0].ID), nil, 403)
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/reports/%d", reports[0].ID), nil, 200)
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/reports/%d", reports[0].ID), nil, 404)
+	reports = nil
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/reports", nil, 200), &reports)
+	if len(reports) != 0 {
+		t.Fatal("deleted report still listed")
+	}
+	// Clear all reports at once.
+	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "message", "target_id": message, "reason": "یک"}, 201)
+	h.call(h.two, "POST", "/reports", map[string]any{"target_type": "user", "target_id": h.users[1].ID, "reason": "دو"}, 201)
+	h.call(h.two, "DELETE", "/admin/reports", nil, 403)
+	cleared := h.call(h.owner, "DELETE", "/admin/reports", nil, 200)
+	if !bytes.Contains(cleared, []byte(`"count":2`)) {
+		t.Fatalf("clear must report removed count: %s", cleared)
+	}
+	reports = nil
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/reports", nil, 200), &reports)
+	if len(reports) != 0 {
+		t.Fatal("cleared reports still listed")
+	}
 }
 
 func TestSeenReceipts(t *testing.T) {
