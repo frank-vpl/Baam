@@ -29,6 +29,8 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         editing = null
         typing = ""
         hasOlder = true
+        highlightId = 0L
+        jumpTarget = 0L
       }
       selectedValue = value
     }
@@ -50,6 +52,8 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var editing by mutableStateOf<JSONObject?>(null)
   var typing by mutableStateOf("")
   var liked by mutableStateOf(api.store.liked)
+  var highlightId by mutableLongStateOf(0L)
+  var jumpTarget by mutableLongStateOf(0L)
   private var socket: WebSocket? = null
   private var retry: Job? = null
   private var reconnectDelay = 1000L
@@ -189,6 +193,33 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       } finally {
         loadingOlder = false
       }
+    }
+  }
+
+  /** Jump to a quoted/pinned message, loading the pages around it if needed. */
+  fun jumpTo(messageId: Long) {
+    if (messageId <= 0) return
+    if (messages.any { it.optLong("id") == messageId }) {
+      jumpTarget = messageId
+      return
+    }
+    launch {
+      val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
+      val olderPage =
+        api.list("/conversations/$cid/messages?before=${messageId + 1}&limit=100")
+      if (olderPage.none { it.optLong("id") == messageId }) {
+        error = "پیام اصلی پیدا نشد"
+        return@launch
+      }
+      val newerPage = api.list("/conversations/$cid/messages?after=$messageId&limit=100")
+      if (selected?.optLong("id") != cid) return@launch
+      messages =
+        (messages + olderPage + newerPage)
+          .filter { it.optLong("id") > 0 }
+          .distinctBy { it.optLong("id") }
+          .sortedByDescending { it.optLong("id") }
+      hasOlder = olderPage.size >= 100
+      jumpTarget = messageId
     }
   }
 
