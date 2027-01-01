@@ -652,3 +652,58 @@ func TestHubEmitFullQueueDropsEventKeepsConnection(t *testing.T) {
 		t.Fatalf("expected 1 queued event, got %d", len(c.send))
 	}
 }
+
+func TestEditWindowDeletePurgeClearDeleteSelfChannelViewsSeenPage(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	old := h.send(cid, "edit-old-1", "old")
+	h.a.DB.Model(&Message{}).Where("id = ?", old).Update("created_at", time.Now().Add(-25*time.Hour))
+	h.call(h.one, "PATCH", fmt.Sprintf("/messages/%d", old), map[string]any{"body": "late"}, 403)
+	// Delete is always allowed and fully removes the row (no tombstone).
+	h.call(h.one, "DELETE", fmt.Sprintf("/messages/%d?scope=all", old), nil, 200)
+	var n int64
+	h.a.DB.Model(&Message{}).Where("id = ?", old).Count(&n)
+	if n != 0 {
+		t.Fatal("deleted message must be fully removed")
+	}
+	keep := h.send(cid, "keep-msg-1", "keep")
+	// One-sided clear: two loses history, one keeps it.
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/clear", cid), nil, 200)
+	var mine, theirs []any
+	_ = json.Unmarshal(h.call(h.two, "GET", fmt.Sprintf("/conversations/%d/messages", cid), nil, 200), &mine)
+	_ = json.Unmarshal(h.call(h.one, "GET", fmt.Sprintf("/conversations/%d/messages", cid), nil, 200), &theirs)
+	if len(mine) != 0 || len(theirs) != 1 {
+		t.Fatalf("clear must be one-sided: mine=%d theirs=%d", len(mine), len(theirs))
+	}
+	// One-sided delete: chat leaves two's list only; new message revives it.
+	h.call(h.two, "DELETE", fmt.Sprintf("/conversations/%d?scope=self", cid), nil, 200)
+	if bytes.Contains(h.call(h.two, "GET", "/conversations", nil, 200), []byte(fmt.Sprintf(`"id":%d`, cid))) {
+		t.Fatal("deleted private chat must leave my list")
+	}
+	if !bytes.Contains(h.call(h.one, "GET", "/conversations", nil, 200), []byte(fmt.Sprintf(`"id":%d`, cid))) {
+		t.Fatal("peer must keep the chat")
+	}
+	h.send(cid, "revive-msg", "back")
+	if !bytes.Contains(h.call(h.two, "GET", "/conversations", nil, 200), []byte(fmt.Sprintf(`"id":%d`, cid))) {
+		t.Fatal("new message must revive the chat")
+	}
+	_ = keep
+	// Channel views + seen pagination.
+	ch := mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "channel", "title": "عمومی", "visibility": "public", "slug": "views_test"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "views_test"}, 200)
+	post := mid(h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/messages", ch), map[string]any{"kind": "text", "body": "post", "client_id": "views-post"}, 201))
+	h.call(h.two, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	h.call(h.two, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	body := h.call(h.one, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	if !bytes.Contains(body, []byte(`"views":1`)) {
+		t.Fatalf("channel post must carry views=1: %s", body)
+	}
+	if !bytes.Contains(h.call(h.one, "GET", "/conversations", nil, 200), []byte(`"member_count":2`)) {
+		t.Fatal("conversation list must carry member_count=2")
+	}
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", ch), map[string]any{"message_id": post}, 200)
+	seen := h.call(h.one, "GET", fmt.Sprintf("/messages/%d/seen?limit=1", post), nil, 200)
+	if !bytes.Contains(seen, []byte("bob")) {
+		t.Fatalf("seen page must list reader: %s", seen)
+	}
+}
