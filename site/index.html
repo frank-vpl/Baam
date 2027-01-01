@@ -4,44 +4,204 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>بام — دانلود Baam Messenger</title>
-<meta name="description" content="دانلود نسخه اندروید و ورود به نسخه وب پیام‌رسان بام">
-<link rel="icon" href="/baam-mark-primary.svg" type="image/svg+xml">
+<meta name="description" content="پیام‌رسان فارسی، متن‌باز و خودمیزبان بام؛ دانلود نسخه اندروید و ورود به نسخه وب">
+<meta name="theme-color" content="#0e3b28">
+<link rel="icon" href="baam-mark-primary.svg" type="image/svg+xml">
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:Tahoma,system-ui,sans-serif;background:radial-gradient(1000px 600px at 85% -10%,#bfe3cf,transparent),radial-gradient(900px 600px at 0% 110%,#cfe0ff,transparent),#eef5ef;color:#14231b;min-height:100vh}
-.wrap{max-width:1080px;margin:auto;padding:28px 20px 60px}
-header{display:flex;align-items:center;gap:14px}header img{width:58px;height:58px}header b{font-size:28px}header span{display:block;color:#4b6557;font-size:14px;margin-top:2px}
-.hero{text-align:center;padding:64px 10px 34px}.hero img{width:132px;height:132px;filter:drop-shadow(0 22px 34px rgba(30,90,60,.25))}
-h1{font-size:clamp(38px,7vw,68px);margin:18px 0 10px;line-height:1.25}.hero p{font-size:clamp(17px,2.6vw,22px);color:#40594b;max-width:680px;margin:auto;line-height:2}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:22px;margin-top:38px}
-.card{background:rgba(255,255,255,.72);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.9);border-radius:30px;padding:30px;box-shadow:0 24px 55px rgba(31,70,50,.14)}
-.card .icon{font-size:46px}.card h2{font-size:27px;margin:14px 0 8px}.card p{color:#4b6557;line-height:1.95;min-height:64px}
-.btn{display:block;text-align:center;text-decoration:none;font-weight:700;font-size:19px;padding:17px 20px;border-radius:18px;margin-top:18px;transition:.2s}
-.btn:hover{transform:translateY(-2px)}.android{background:#237a4b;color:#fff;box-shadow:0 14px 28px rgba(35,122,75,.3)}
-.web{background:#1769d6;color:#fff;box-shadow:0 14px 28px rgba(23,105,214,.28)}
-.meta{font-size:13px;color:#63796c;line-height:1.9;margin-top:14px;word-break:break-all}
-.meta code{direction:ltr;display:block;font-size:11px;background:rgba(20,60,40,.06);padding:8px;border-radius:10px}
-footer{text-align:center;color:#63796c;margin-top:44px;line-height:2}footer a{color:#237a4b}
-.badge{display:inline-block;background:#dff2e5;color:#17603a;border-radius:999px;padding:6px 14px;font-weight:700;font-size:14px}
+:root{
+  --bg:#eef5ef;--ink:#12241a;--muted:#4b6557;--green:#1f7a4d;--green-dark:#145c39;
+  --blue:#1769d6;--card:rgba(255,255,255,.78);--line:rgba(20,60,40,.1);
+  --shadow:0 24px 55px rgba(31,70,50,.15);--radius:28px;
+}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#0c1712;--ink:#e9f4ec;--muted:#a7bfb0;--card:rgba(22,38,29,.82);
+  --line:rgba(255,255,255,.1);--shadow:0 24px 55px rgba(0,0,0,.45)}
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:Vazirmatn,Tahoma,system-ui,sans-serif;color:var(--ink);min-height:100vh;
+  background:
+    radial-gradient(1000px 620px at 88% -12%,rgba(64,180,110,.32),transparent 60%),
+    radial-gradient(900px 620px at -5% 112%,rgba(70,130,230,.26),transparent 60%),
+    var(--bg)}
+a{color:inherit}
+.wrap{max-width:1120px;margin:auto;padding:22px 20px 56px}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brand{display:flex;align-items:center;gap:13px;text-decoration:none}
+.brand img{width:54px;height:54px}
+.brand b{font-size:27px;line-height:1.1}
+.brand span{display:block;color:var(--muted);font-size:13.5px;margin-top:3px}
+.gh{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:700;font-size:14.5px;
+  padding:10px 16px;border:1px solid var(--line);border-radius:999px;background:var(--card);
+  backdrop-filter:blur(14px);transition:.2s}
+.gh:hover{transform:translateY(-2px)}
+.hero{display:grid;grid-template-columns:1.15fr .85fr;align-items:center;gap:36px;padding:58px 0 30px}
+.badge{display:inline-block;background:rgba(31,122,77,.14);color:var(--green-dark);
+  border:1px solid rgba(31,122,77,.25);border-radius:999px;padding:6px 15px;font-weight:800;font-size:14px}
+@media(prefers-color-scheme:dark){.badge{color:#8fe0b2}}
+h1{font-size:clamp(40px,6.4vw,68px);margin:18px 0 14px;line-height:1.28;letter-spacing:-.5px}
+h1 .accent{color:var(--green)}
+.hero p{font-size:clamp(16.5px,2.4vw,20.5px);color:var(--muted);line-height:2.05;margin:0;max-width:600px}
+.hero-cta{display:flex;flex-wrap:wrap;gap:13px;margin-top:28px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;
+  font-weight:800;font-size:17.5px;padding:16px 26px;border-radius:17px;transition:.2s}
+.btn:hover{transform:translateY(-2px)}
+.btn:focus-visible,.gh:focus-visible{outline:3px solid rgba(31,122,77,.5);outline-offset:3px}
+.android{background:linear-gradient(135deg,#2a9d63,var(--green-dark));color:#fff;
+  box-shadow:0 16px 32px rgba(31,122,77,.34)}
+.web{background:linear-gradient(135deg,#2f86e8,#1257b5);color:#fff;
+  box-shadow:0 16px 32px rgba(23,105,214,.3)}
+.hero-note{color:var(--muted);font-size:13.5px;margin-top:15px;line-height:1.9}
+/* Phone mockup */
+.phone{justify-self:center;width:min(300px,86vw);aspect-ratio:9/18.6;border-radius:44px;padding:12px;
+  background:linear-gradient(160deg,#23402f,#0e2418);box-shadow:0 38px 80px rgba(10,40,24,.4);
+  transform:rotate(-3deg)}
+.screen{height:100%;border-radius:34px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.screen-head{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;
+  background:var(--card);border-bottom:1px solid var(--line)}
+.screen-head img{width:38px;height:38px}
+.screen-head b{font-size:16px}
+.screen-head span{display:block;color:var(--muted);font-size:11.5px}
+.chat{flex:1;padding:16px 14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:82%;padding:10px 14px;border-radius:18px;font-size:13.5px;line-height:1.85;
+  background:var(--card);border:1px solid var(--line);border-bottom-right-radius:6px}
+.msg.me{align-self:flex-end;background:linear-gradient(135deg,#2a9d63,var(--green-dark));color:#fff;
+  border:none;border-bottom-right-radius:18px;border-bottom-left-radius:6px}
+.msg small{display:block;opacity:.65;font-size:10.5px;margin-top:3px;text-align:left}
+.composer{margin:0 14px 16px;padding:12px 16px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--muted);font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:22px;margin-top:34px}
+.card{background:var(--card);backdrop-filter:blur(16px);border:1px solid var(--line);
+  border-radius:var(--radius);padding:30px;box-shadow:var(--shadow)}
+.card .icon{font-size:44px;line-height:1}
+.card h2{font-size:26px;margin:15px 0 8px}
+.card p{color:var(--muted);line-height:1.95;min-height:62px;margin:0}
+.card .btn{display:flex;margin-top:18px}
+.meta{font-size:13px;color:var(--muted);line-height:1.9;margin-top:14px;word-break:break-all}
+.meta code{direction:ltr;display:block;font-size:11px;background:rgba(20,60,40,.07);
+  padding:8px 10px;border-radius:10px;margin-top:6px}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:22px}
+.feature{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px}
+.feature .icon{font-size:30px}
+.feature h3{margin:11px 0 6px;font-size:17.5px}
+.feature p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.95}
+footer{text-align:center;color:var(--muted);margin-top:46px;line-height:2.05;font-size:14.5px}
+footer a{color:var(--green);font-weight:700;text-decoration:none}
+@media(max-width:820px){
+  .hero{grid-template-columns:1fr;text-align:center;padding-top:42px}
+  .hero p{margin:auto}
+  .hero-cta{justify-content:center}
+  .phone{transform:none;margin-top:8px}
+  .gh span{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important;animation:none!important}}
+/* Fantasy touch, still light: aurora glow, sparkles, glass */
+body::before,body::after{content:"";position:fixed;border-radius:50%;filter:blur(70px);z-index:-1;pointer-events:none}
+body::before{width:420px;height:420px;top:-140px;left:-120px;background:rgba(64,200,130,.35);animation:drift 14s ease-in-out infinite alternate}
+body::after{width:380px;height:380px;bottom:-150px;right:-110px;background:rgba(130,110,255,.28);animation:drift 18s ease-in-out infinite alternate-reverse}
+@keyframes drift{to{transform:translate(46px,34px) scale(1.12)}}
+h1 .accent{background:linear-gradient(90deg,#1f7a4d,#37c978,#7b6cf0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.phone{animation:floaty 6s ease-in-out infinite}
+@keyframes floaty{0%,100%{transform:rotate(-3deg) translateY(0)}50%{transform:rotate(-3deg) translateY(-12px)}}
+@media(max-width:820px){@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}}
+.card,.feature{transition:.25s}
+.card:hover,.feature:hover{transform:translateY(-5px)}
+.theme-btn{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);
+  width:44px;height:44px;border-radius:50%;font-size:19px;backdrop-filter:blur(14px);transition:.2s}
+.theme-btn:hover{transform:translateY(-2px) rotate(12deg)}
+.head-actions{display:flex;align-items:center;gap:10px}
+html[data-theme="dark"]{--bg:#0c1712;--ink:#e9f4ec;--muted:#a7bfb0;--card:rgba(22,38,29,.82);
+  --line:rgba(255,255,255,.1);--shadow:0 24px 55px rgba(0,0,0,.45)}
+html[data-theme="dark"] .badge{color:#8fe0b2}
+html[data-theme="light"]{--bg:#eef5ef;--ink:#12241a;--muted:#4b6557;--card:rgba(255,255,255,.78);
+  --line:rgba(20,60,40,.1);--shadow:0 24px 55px rgba(31,70,50,.15)}
+/* Lion & Sun badge + extra polish */
+.lion-sun{position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:64px;height:64px;border-radius:50%;font-size:34px;
+  background:radial-gradient(circle at 50% 38%,#fff6d8,#f7d774 58%,#e8a93d);
+  border:2px solid rgba(184,134,11,.55);box-shadow:0 10px 24px rgba(232,169,61,.4),
+  inset 0 0 0 4px rgba(255,255,255,.55)}
+.lion-sun span{position:absolute;top:-13px;left:50%;transform:translateX(-50%);font-size:21px;
+  filter:drop-shadow(0 2px 5px rgba(232,169,61,.65))}
+.card,.feature{position:relative;overflow:hidden}
+.card::before,.feature::before{content:"";position:absolute;inset:0 0 auto;height:3px;
+  background:linear-gradient(90deg,transparent,#37c978,#7b6cf0,#f7d774,transparent);opacity:.75}
+.badge{box-shadow:0 8px 20px rgba(31,122,77,.18)}
+.brand img{filter:drop-shadow(0 8px 16px rgba(31,122,77,.35));transition:.25s}
+.brand:hover img{transform:rotate(-6deg) scale(1.06)}
 </style>
 </head>
 <body><div class="wrap">
-<header><img src="/baam-mark-primary.svg" alt="بام"><div><b>بام</b><span>Baam Messenger · یک بام نزدیک‌تر</span></div></header>
+<header>
+  <a class="brand" href="/"><img src="baam-mark-primary.svg" alt="بام">
+    <span style="margin:0"><b>بام</b><span>Baam Messenger · یک بام نزدیک‌تر</span></span></a>
+  <div class="head-actions">
+    <button class="theme-btn" id="themeBtn" aria-label="تغییر حالت تاریک و روشن">🌙</button>
+    <a class="gh" href="https://github.com/frank-vpl/Baam">⭐ <span>سورس در گیت‌هاب</span></a>
+  </div>
+</header>
+
 <section class="hero">
-<img src="/baam-mark-primary.svg" alt="لوگوی بام">
-<div><span class="badge">نسخه 0.4.10</span></div>
-<h1>آدم‌های تو.<br>گفتگوهای تو. سرور تو.</h1>
-<p>پیام‌رسان فارسی و متن‌باز بام؛ روی اندروید نصبش کن یا همین حالا در مرورگر وارد شو و با حساب خودت ادامه بده.</p>
+  <div>
+    <span class="badge">نسخه 0.4.11 · متن‌باز و خودمیزبان</span>
+    <h1>آدم‌های تو.<br>گفتگوهای تو. <span class="accent">سرور تو.</span></h1>
+    <p>پیام‌رسان فارسی و متن‌باز بام؛ روی اندروید نصبش کن یا همین حالا در مرورگر وارد شو و با حساب خودت ادامه بده. داده‌هات روی سرور خودت می‌مونه، نه جای دیگه.</p>
+    <div class="hero-cta">
+      <a class="btn android" href="/download/Baam-0.4.11-universal.apk" download>⬇️ دانلود برای اندروید</a>
+      <a class="btn web" href="https://web.baamapp.org">ورود به بام وب ←</a>
+    </div>
+    <div class="hero-note">حجم APK حدود ۱۲٫۱ مگابایت · نسخه وب بدون نصب، قابل نصب به‌صورت PWA</div>
+  </div>
+
+  <div class="phone" aria-hidden="true"><div class="screen">
+    <div class="screen-head"><img src="baam-mark-primary.svg" alt="">
+      <div><b>بام</b><span>آنلاین</span></div></div>
+    <div class="chat">
+      <div class="msg">سلام! بام رو نصب کردی؟ 🌿<small>۱۰:۲۴</small></div>
+      <div class="msg me">آره، همین الان رسیدم روی بام 😄<small>۱۰:۲۵ ✓✓</small></div>
+      <div class="msg">گروه و کانال هم داره، استوری هم می‌ذاریم<small>۱۰:۲۶</small></div>
+      <div class="msg me">سرورش هم دست خودمونه، خیالم راحته 🔒<small>۱۰:۲۷ ✓✓</small></div>
+    </div>
+    <div class="composer">پیام بنویس…</div>
+  </div></div>
 </section>
+
 <section class="cards">
-<article class="card"><div class="icon">🤖</div><h2>نسخه اندروید</h2>
-<p>اپ یونیورسال امضاشده برای همه معماری‌ها، مستقیم از همین سایت دانلود می‌شود.</p>
-<a class="btn android" href="/download/Baam-0.4.10-universal.apk" download>⬇️ دانلود APK بام 0.4.10</a>
-<div class="meta">حجم: حدود ۱۲٫۱ مگابایت · اندروید
-<code>SHA-256: 2e0e5af4211632b2df5ed891ed6708eae6364142e7c9516eadfb3bb907dd4c77</code></div></article>
-<article class="card"><div class="icon">🌐</div><h2>نسخه وب</h2>
-<p>بدون نصب، در مرورگر وارد حساب بام خودت شو؛ گفتگوها و پیام‌های واقعی‌ات همان‌جا هستند.</p>
-<a class="btn web" href="https://web.baamapp.org">ورود به بام وب ←</a>
-<div class="meta">web.baamapp.org · قابل نصب به‌صورت PWA روی گوشی و دسکتاپ</div></article>
+  <article class="card"><div class="icon">🤖</div><h2>نسخه اندروید</h2>
+    <p>اپ یونیورسال امضاشده برای همه معماری‌ها، مستقیم از همین سایت دانلود می‌شود.</p>
+    <a class="btn android" href="/download/Baam-0.4.11-universal.apk" download>⬇️ دانلود APK بام 0.4.11</a>
+    <div class="meta">حجم: حدود ۱۲٫۱ مگابایت · اندروید
+    <code>SHA-256: 4fc819de9298a109e671ab67a3483c3db3799c17257477dca8b5cf5b29187ca9</code></div></article>
+
+  <article class="card"><div class="icon">🌐</div><h2>نسخه وب</h2>
+    <p>بدون نصب، در مرورگر وارد حساب بام خودت شو؛ گفتگوها و پیام‌های واقعی‌ات همان‌جا هستند.</p>
+    <a class="btn web" href="https://web.baamapp.org">ورود به بام وب ←</a>
+    <div class="meta">web.baamapp.org · قابل نصب به‌صورت PWA روی گوشی و دسکتاپ</div></article>
 </section>
-<footer>بام متن‌باز و خودمیزبان است · <a href="https://github.com/frank-vpl/Baam">سورس در گیت‌هاب</a><br>ساخته‌شده با حوصله و یک فنجان چای ☕</footer>
-</div></body></html>
+
+<section class="features">
+  <div class="feature"><div class="icon">💬</div><h3>چت، گروه و کانال</h3>
+    <p>گفتگوی خصوصی، گروه و کانال با ریپلای، ری‌اکشن، پین و نظرسنجی.</p></div>
+  <div class="feature"><div class="icon">🖼️</div><h3>رسانه و استوری</h3>
+    <p>عکس، ویدیو، ویس و فایل؛ استوری ۲۴ ساعته با پخش خودکار.</p></div>
+  <div class="feature"><div class="icon">🔒</div><h3>سرور دست خودت</h3>
+    <p>خودمیزبان و متن‌باز؛ داده‌ها روی سرور تو می‌مونن، بدون وابستگی بیرونی.</p></div>
+  <div class="feature"><div class="icon lion-sun" title="شیر و خورشید">🦁<span>☀️</span></div><h3>فارسی و راست‌چین</h3>
+    <p>رابط کاملاً فارسی با فونت وزیرمتن، روی اندروید و وب.</p></div>
+</section>
+
+<footer>بام متن‌باز و خودمیزبان است · <a href="https://github.com/frank-vpl/Baam">سورس در گیت‌هاب</a><br>
+ساخته‌شده با حوصله و یک فنجان چای ☕</footer>
+</div>
+<script>
+(function(){
+  var btn=document.getElementById('themeBtn'),root=document.documentElement;
+  function apply(t){root.setAttribute('data-theme',t);btn.textContent=t==='dark'?'☀️':'🌙';
+    try{localStorage.setItem('baam-theme',t)}catch(e){}}
+  var saved=null;try{saved=localStorage.getItem('baam-theme')}catch(e){}
+  apply(saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+  btn.addEventListener('click',function(){
+    apply(root.getAttribute('data-theme')==='dark'?'light':'dark')});
+})();
+</script>
+</body></html>

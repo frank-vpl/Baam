@@ -139,7 +139,10 @@ func (a *App) viewStory(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	respond(w, 200, map[string]bool{"ok": true})
 }
-// storyViewers is owner-only, cursor-paginated by viewer user id.
+
+// storyViewers is owner-only, cursor-paginated by viewer user id
+// (after=<last viewer id>&limit=). Each entry is the viewer's public
+// profile plus story_id and viewed_at.
 func (a *App) storyViewers(w http.ResponseWriter, r *http.Request, u User) {
 	var s Story
 	if a.DB.First(&s, id(r)).Error != nil {
@@ -148,18 +151,40 @@ func (a *App) storyViewers(w http.ResponseWriter, r *http.Request, u User) {
 	if s.UserID != u.ID {
 		fail(403, "only the story owner can see viewers")
 	}
-	q := a.DB.Where("id IN (?)", a.DB.Model(&StoryView{}).Select("user_id").Where("story_id = ?", s.ID)).Order("id ASC").Limit(limit(r))
+	q := a.DB.Where("story_id = ?", s.ID).Order("user_id ASC").Limit(limit(r))
 	if v := cursor(r, "after"); v > 0 {
-		q = q.Where("id > ?", v)
+		q = q.Where("user_id > ?", v)
 	}
-	var viewers []User
-	check(q.Find(&viewers).Error)
+	var views []StoryView
+	check(q.Find(&views).Error)
+	users := map[uint64]User{}
+	if len(views) > 0 {
+		ids := make([]uint64, 0, len(views))
+		for _, v := range views {
+			ids = append(ids, v.UserID)
+		}
+		var rows []User
+		check(a.DB.Where("id IN ?", ids).Find(&rows).Error)
+		for _, p := range rows {
+			users[p.ID] = p
+		}
+	}
 	out := []any{}
-	for _, v := range viewers {
-		out = append(out, publicUser(v))
+	for _, v := range views {
+		p, ok := users[v.UserID]
+		if !ok {
+			continue
+		}
+		entry := map[string]any{}
+		raw, _ := json.Marshal(publicUser(p))
+		_ = json.Unmarshal(raw, &entry)
+		entry["story_id"] = s.ID
+		entry["viewed_at"] = v.CreatedAt
+		out = append(out, entry)
 	}
 	respond(w, 200, out)
 }
+
 var reportCategories = []string{"spam", "harassment", "sexual", "violence", "scam", "copyright", "other"}
 
 func (a *App) reportSnapshot(u User, targetType string, targetID uint64) map[string]any {
@@ -338,6 +363,11 @@ func (a *App) adminUser(w http.ResponseWriter, r *http.Request, u User) {
 			(b.RoleID != nil && *b.RoleID != v.RoleID) ||
 			(b.Banned != nil && *b.Banned && !v.Banned) ||
 			(b.Email != nil && normalizeIdentity(*b.Email) != v.Email)
+		if name, ok := values["username"].(string); ok {
+			if e := renameIdentity(tx, v.Username, name, "user", v.ID); e != nil {
+				return e
+			}
+		}
 		if e := tx.Model(&v).Updates(values).Error; e != nil {
 			return e
 		}
@@ -377,10 +407,16 @@ func (a *App) adminDeleteUser(w http.ResponseWriter, r *http.Request, u User) {
 		if n > 0 {
 			return APIError{409, "transfer ownership of groups/channels before deleting the user"}
 		}
-		for _, m := range []any{&Session{}, &Member{}, &Invitation{}, &Story{}, &Notification{}, &Device{}} {
+		for _, m := range []any{&Session{}, &Member{}, &Invitation{}, &Story{}, &Notification{}, &Device{}, &ConversationBan{}} {
 			if e := tx.Delete(m, "user_id = ?", v.ID).Error; e != nil {
 				return e
 			}
+		}
+		if e := tx.Delete(&IdentityName{}, "kind = ? AND ref_id = ?", "user", v.ID).Error; e != nil {
+			return e
+		}
+		if e := tx.Delete(&ReactionNotification{}, "user_id = ? OR reactor_id = ?", v.ID, v.ID).Error; e != nil {
+			return e
 		}
 		for _, m := range []any{&Contact{}, &Block{}} {
 			if e := tx.Delete(m, "owner_id = ? OR user_id = ?", v.ID, v.ID).Error; e != nil {
@@ -633,6 +669,7 @@ func (a *App) bulkReports(w http.ResponseWriter, r *http.Request, u User) {
 	a.audit(u, "report.bulk."+b.Status, uint64(len(reps)))
 	respond(w, 200, map[string]any{"ok": true, "count": len(reps)})
 }
+
 // deleteReport permanently removes one report (no action on its target).
 func (a *App) deleteReport(w http.ResponseWriter, r *http.Request, u User) {
 	a.require(u, "admin.reports")
@@ -656,14 +693,26 @@ func (a *App) clearReports(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, map[string]any{"ok": true, "count": count})
 }
 
-// adminConversationSearch finds groups/channels by title, slug or id so the
-// admin explore tab can search first and then edit badge/explore.
+// adminConversationSearch finds groups/channels by title, slug or id so
+// the admin explore and forced-membership tabs can search first and
+// then edit. Supports kind=group|channel filtering and infinite
+// listing via before=<id of the last item of the previous page>;
+// results carry member_count and the forced flag.
 func (a *App) adminConversationSearch(w http.ResponseWriter, r *http.Request, u User) {
 	if !a.allowed(u, "admin.explore") && !a.allowed(u, "admin.settings") {
 		fail(403, "permission denied: admin.explore")
 	}
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	query := a.DB.Where("kind <> ?", "direct").Order("id DESC").Limit(limit(r))
+	if kind := r.URL.Query().Get("kind"); kind != "" {
+		if kind != "group" && kind != "channel" {
+			fail(400, "kind must be group or channel")
+		}
+		query = query.Where("kind = ?", kind)
+	}
+	if r.URL.Query().Get("cleanup_exempt") == "true" {
+		query = query.Where("cleanup_exempt = ?", true)
+	}
 	if q != "" {
 		like := "%" + q + "%"
 		if n, e := strconv.ParseUint(q, 10, 64); e == nil {
@@ -672,21 +721,30 @@ func (a *App) adminConversationSearch(w http.ResponseWriter, r *http.Request, u 
 			query = query.Where("LOWER(title) LIKE ? OR slug LIKE ?", like, like)
 		}
 	}
-	var cs []Conversation
+	if v := cursor(r, "before"); v > 0 {
+		query = query.Where("id < ?", v)
+	}
+	cs := []Conversation{}
 	check(query.Find(&cs).Error)
-	respond(w, 200, cs)
+	respond(w, 200, a.conversationViews(cs, u))
 }
 func (a *App) adminConversation(w http.ResponseWriter, r *http.Request, u User) {
-	a.require(u, "admin.explore")
 	var c Conversation
 	if a.DB.First(&c, id(r)).Error != nil || c.Kind == "direct" {
 		fail(404, "group or channel not found")
 	}
 	var b struct {
-		Explore *bool
-		Badge   *string
+		Explore       *bool
+		Badge         *string
+		CleanupExempt *bool `json:"cleanup_exempt"`
 	}
 	decode(r, &b)
+	if b.Explore != nil || b.Badge != nil || b.CleanupExempt == nil {
+		a.require(u, "admin.explore")
+	}
+	if b.CleanupExempt != nil && !a.allowed(u, "admin.retention") && !a.allowed(u, "admin.settings") {
+		fail(403, "permission denied: admin.retention")
+	}
 	if b.Explore != nil {
 		if *b.Explore && c.Visibility != "public" {
 			fail(400, "private conversations cannot appear in explore")
@@ -699,9 +757,27 @@ func (a *App) adminConversation(w http.ResponseWriter, r *http.Request, u User) 
 		}
 		c.Badge = *b.Badge
 	}
+	if b.CleanupExempt != nil {
+		c.CleanupExempt = *b.CleanupExempt
+	}
 	check(a.DB.Save(&c).Error)
 	a.audit(u, "conversation.moderate", c.ID)
-	respond(w, 200, c)
+	respond(w, 200, a.conversationView(c, u))
+}
+
+// cleanupExemptConversations lists groups/channels exempt from the
+// admin retention cleanup, paginated with before=<last id>.
+func (a *App) cleanupExemptConversations(w http.ResponseWriter, r *http.Request, u User) {
+	if !a.allowed(u, "admin.retention") && !a.allowed(u, "admin.settings") {
+		fail(403, "permission denied: admin.retention")
+	}
+	cs := []Conversation{}
+	q := a.DB.Where("cleanup_exempt = ? AND kind <> ?", true, "direct").Order("id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("id < ?", v)
+	}
+	check(q.Find(&cs).Error)
+	respond(w, 200, a.conversationViews(cs, u))
 }
 
 // Transfer is intentionally owner-only and separate from administrator grants.
@@ -715,22 +791,169 @@ func (a *App) transfer(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	decode(r, &b)
 	var member Member
-	if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, b.UserID).First(&member).Error != nil {
+	if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, b.UserID).First(&member).Error != nil || a.conversationBanned(c.ID, b.UserID) {
 		fail(400, "new owner must already be a member")
 	}
 	check(a.DB.Model(&c).Update("owner_id", b.UserID).Error)
 	respond(w, 200, map[string]bool{"ok": true})
 }
 
+// Forced membership: the admin can mark any number of groups and
+// channels as forced. Applying one joins every existing user at once,
+// registration auto-joins new users, and members cannot leave (or be
+// removed) while it stays forced. Cancelling only lifts the
+// restriction; nobody is kicked.
+
+func (a *App) forcedTarget(cid uint64) Conversation {
+	var c Conversation
+	if a.DB.First(&c, cid).Error != nil {
+		fail(404, "گروه یا کانال پیدا نشد")
+	}
+	if c.Kind != "group" && c.Kind != "channel" {
+		fail(400, "عضویت اجباری فقط برای گروه و کانال ممکن است")
+	}
+	return c
+}
+
+// joinAllUsers adds every user who is not a member yet, in one
+// statement. Banned users are the one exception: forced membership
+// must not resurrect someone a manager removed. Returns how many
+// members were added.
+func joinAllUsers(tx *gorm.DB, cid uint64) (int64, error) {
+	res := tx.Exec(`INSERT INTO members (conversation_id, user_id, permissions, read_id, muted, pinned_at, cleared_up_to, hidden_chat, created_at)
+		SELECT ?, users.id, '{}', 0, false, NULL, 0, false, ? FROM users
+		WHERE NOT EXISTS (SELECT 1 FROM members WHERE members.conversation_id = ? AND members.user_id = users.id)
+		AND NOT EXISTS (SELECT 1 FROM conversation_bans WHERE conversation_bans.conversation_id = ? AND conversation_bans.user_id = users.id)`,
+		cid, time.Now(), cid, cid)
+	return res.RowsAffected, res.Error
+}
+
+// applyForced marks c forced and joins all existing users. Idempotent:
+// re-applying heals any missing memberships.
+func applyForced(tx *gorm.DB, u User, c Conversation) (joined int64, err error) {
+	if e := tx.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&ForcedMembership{ConversationID: c.ID, CreatedBy: u.ID}).Error; e != nil {
+		return 0, e
+	}
+	return joinAllUsers(tx, c.ID)
+}
+
+func (a *App) forcedMemberships(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	cs := []Conversation{}
+	q := a.DB.Joins("JOIN forced_memberships ON forced_memberships.conversation_id = conversations.id").
+		Order("conversations.id DESC").Limit(limit(r))
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("conversations.id < ?", v)
+	}
+	check(q.Find(&cs).Error)
+	respond(w, 200, a.conversationViews(cs, u))
+}
+
+func (a *App) applyForcedMembership(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	var b struct {
+		ConversationID uint64 `json:"conversation_id"`
+	}
+	decode(r, &b)
+	c := a.forcedTarget(b.ConversationID)
+	var joined int64
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		var e error
+		joined, e = applyForced(tx, u, c)
+		return e
+	}))
+	a.audit(u, "forced_membership.apply", c.ID)
+	a.broadcast(c.ID, "conversation.updated", map[string]any{"conversation_id": c.ID})
+	respond(w, 200, map[string]any{"ok": true, "forced": true, "joined": joined, "conversation": a.conversationView(c, u)})
+}
+
+func (a *App) cancelForcedMembership(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	c := a.forcedTarget(id(r))
+	res := a.DB.Delete(&ForcedMembership{}, "conversation_id = ?", c.ID)
+	check(res.Error)
+	if res.RowsAffected > 0 {
+		a.audit(u, "forced_membership.cancel", c.ID)
+		a.broadcast(c.ID, "conversation.updated", map[string]any{"conversation_id": c.ID})
+	}
+	respond(w, 200, map[string]any{"ok": true, "forced": false, "conversation": a.conversationView(c, u)})
+}
+
+// replaceForcedMemberships sets the whole forced set at once: newly
+// listed groups/channels are applied (joining everyone), unlisted
+// ones only lose the restriction.
+func (a *App) replaceForcedMemberships(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	var b struct {
+		ConversationIDs []uint64 `json:"conversation_ids"`
+	}
+	decode(r, &b)
+	if len(b.ConversationIDs) > 100 {
+		fail(400, "too many forced conversations")
+	}
+	ids := []uint64{}
+	seen := map[uint64]bool{}
+	for _, cid := range b.ConversationIDs {
+		if cid == 0 {
+			fail(400, "invalid conversation id")
+		}
+		if !seen[cid] {
+			seen[cid] = true
+			ids = append(ids, cid)
+		}
+	}
+	targets := make([]Conversation, 0, len(ids))
+	for _, cid := range ids {
+		targets = append(targets, a.forcedTarget(cid))
+	}
+	var joined int64
+	var changed []uint64
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		var current []uint64
+		if e := tx.Model(&ForcedMembership{}).Pluck("conversation_id", &current).Error; e != nil {
+			return e
+		}
+		for _, cid := range current {
+			if !seen[cid] {
+				if e := tx.Delete(&ForcedMembership{}, "conversation_id = ?", cid).Error; e != nil {
+					return e
+				}
+				changed = append(changed, cid)
+			}
+		}
+		for _, c := range targets {
+			n, e := applyForced(tx, u, c)
+			if e != nil {
+				return e
+			}
+			joined += n
+			changed = append(changed, c.ID)
+		}
+		return nil
+	}))
+	a.audit(u, "forced_membership.replace", uint64(len(ids)))
+	for _, cid := range changed {
+		a.broadcast(cid, "conversation.updated", map[string]any{"conversation_id": cid})
+	}
+	respond(w, 200, map[string]any{"ok": true, "conversation_ids": ids, "joined": joined})
+}
+
+// Legacy single-forced-channel endpoints, kept for old clients. GET
+// reports the first forced channel; PUT replaces the forced *channels*
+// with the given one (0 = none) and leaves forced groups untouched.
 func (a *App) forcedChannel(w http.ResponseWriter, r *http.Request, u User) {
 	a.require(u, "admin.settings")
-	cid := forcedChannelID(a.DB)
 	var c *Conversation
-	if cid > 0 {
-		var found Conversation
-		if a.DB.Where("id = ? AND kind = ?", cid, "channel").First(&found).Error == nil {
-			c = &found
-		}
+	var found Conversation
+	if a.DB.Joins("JOIN forced_memberships ON forced_memberships.conversation_id = conversations.id").
+		Where("conversations.kind = ?", "channel").
+		Order("conversations.id ASC").First(&found).Error == nil {
+		c = &found
+	}
+	cid := uint64(0)
+	if c != nil {
+		cid = c.ID
 	}
 	respond(w, 200, map[string]any{"conversation_id": cid, "conversation": c})
 }
@@ -740,13 +963,41 @@ func (a *App) setForcedChannel(w http.ResponseWriter, r *http.Request, u User) {
 		ConversationID uint64 `json:"conversation_id"`
 	}
 	decode(r, &b)
+	var target *Conversation
 	if b.ConversationID > 0 {
 		var c Conversation
 		if a.DB.Where("id = ? AND kind = ?", b.ConversationID, "channel").First(&c).Error != nil {
 			fail(400, "forced channel must be a channel")
 		}
+		target = &c
 	}
-	check(a.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&Setting{ID: 2, Value: jsonString(map[string]uint64{"conversation_id": b.ConversationID})}).Error)
+	var changed []uint64
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		var current []uint64
+		if e := tx.Model(&ForcedMembership{}).
+			Joins("JOIN conversations ON conversations.id = forced_memberships.conversation_id AND conversations.kind = ?", "channel").
+			Pluck("forced_memberships.conversation_id", &current).Error; e != nil {
+			return e
+		}
+		for _, cid := range current {
+			if cid != b.ConversationID {
+				if e := tx.Delete(&ForcedMembership{}, "conversation_id = ?", cid).Error; e != nil {
+					return e
+				}
+				changed = append(changed, cid)
+			}
+		}
+		if target != nil {
+			if _, e := applyForced(tx, u, *target); e != nil {
+				return e
+			}
+			changed = append(changed, target.ID)
+		}
+		return nil
+	}))
 	a.audit(u, "forced_channel.update", b.ConversationID)
+	for _, cid := range changed {
+		a.broadcast(cid, "conversation.updated", map[string]any{"conversation_id": cid})
+	}
 	a.forcedChannel(w, r, u)
 }

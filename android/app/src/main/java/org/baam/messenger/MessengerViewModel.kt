@@ -9,6 +9,8 @@ import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,8 +27,13 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     get() = selectedValue
     set(value) {
       if (value?.optLong("id") != selectedValue?.optLong("id")) {
+        // Pending direct -> real chat (created by the first send): keep the
+        // attachments chosen for that first message.
+        val materializing =
+          selectedValue?.optBoolean("pending_direct") == true &&
+            (value?.optLong("id") ?: 0) > 0
         messages = emptyList()
-        pendingFiles = emptyList()
+        if (!materializing) pendingFiles = emptyList()
         pins = emptyList()
         reply = null
         editing = null
@@ -58,6 +65,157 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var editing by mutableStateOf<JSONObject?>(null)
   var typing by mutableStateOf("")
   var liked by mutableStateOf(api.store.liked)
+  var myReactions by mutableStateOf(api.store.myReactions)
+
+  /** A reaction to one of my messages that I have not jumped to yet. */
+  data class UnseenReaction(
+    val conversationId: Long,
+    val messageId: Long,
+    val emoji: String,
+    val actor: String = "",
+  )
+
+  var unseenReactions by
+    mutableStateOf(
+      api.store.unseenReactions.mapNotNull { entry ->
+        val parts = entry.split(":", limit = 4)
+        val cid = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+        val mid = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+        UnseenReaction(cid, mid, parts.getOrNull(2).orEmpty(), parts.getOrNull(3).orEmpty())
+      }
+    )
+  // Unread-reaction counts reported by the server on conversation payloads
+  // (unread_reactions / unread_reaction_count / unseen_reactions ...), when
+  // present; local detection below works without them.
+  var serverReactionCounts by mutableStateOf<Map<Long, Int>>(emptyMap())
+  private var dismissedReactionCounts = api.store.dismissedReactionCounts
+
+  private fun saveUnseenReactions() {
+    api.store.unseenReactions =
+      unseenReactions
+        .map { "${it.conversationId}:${it.messageId}:${it.emoji}:${it.actor}" }
+        .toSet()
+  }
+
+  fun unseenReactionsFor(cid: Long): List<UnseenReaction> =
+    unseenReactions.filter { it.conversationId == cid }.sortedBy { it.messageId }
+
+  /** Effective unseen-reaction count for a chat (local + server fields). */
+  fun unseenReactionCount(cid: Long): Int {
+    val local = unseenReactions.count { it.conversationId == cid }
+    val server =
+      ((serverReactionCounts[cid] ?: 0) - (dismissedReactionCounts[cid] ?: 0))
+        .coerceAtLeast(0)
+    return maxOf(local, server)
+  }
+
+  fun addUnseenReaction(cid: Long, mid: Long, emoji: String, actor: String = "") {
+    if (cid <= 0 || mid <= 0) return
+    val entry = UnseenReaction(cid, mid, normalizeEmoji(emoji), actor)
+    if (unseenReactions.any {
+        it.conversationId == cid && it.messageId == mid && it.emoji == entry.emoji &&
+          (actor.isEmpty() || it.actor == actor)
+      }
+    )
+      return
+    unseenReactions = unseenReactions + entry
+    saveUnseenReactions()
+  }
+
+  /**
+   * Jump to the next unseen reacted message in the open chat and mark it
+   * seen; repeated taps walk through them sequentially. Hides the floating
+   * @ button when none remain.
+   */
+  fun jumpToNextUnseenReaction() {
+    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return
+    val next = unseenReactionsFor(cid).firstOrNull()
+    if (next != null) {
+      unseenReactions = unseenReactions - next
+      saveUnseenReactions()
+      jumpTo(next.messageId)
+      markReactionsSeen(cid, next.messageId)
+    } else if (unseenReactionCount(cid) > 0) {
+      // Server reported a count but no message id: dismiss it.
+      dismissedReactionCounts =
+        dismissedReactionCounts + (cid to (serverReactionCounts[cid] ?: 0))
+      api.store.dismissedReactionCounts = dismissedReactionCounts
+      markReactionsSeen(cid, 0L)
+    }
+  }
+
+  private fun markReactionsSeen(cid: Long, mid: Long) {
+    // Keep the server-reported count in step locally even if the endpoint
+    // below is not implemented yet (degrade gracefully, never error).
+    val raw = serverReactionCounts[cid] ?: 0
+    if (raw > 0) {
+      dismissedReactionCounts =
+        dismissedReactionCounts + (cid to ((dismissedReactionCounts[cid] ?: 0) + 1))
+      api.store.dismissedReactionCounts = dismissedReactionCounts
+    }
+    launch {
+      runCatching {
+        api.call(
+          "POST",
+          "/conversations/$cid/reactions/seen",
+          obj("message_id" to mid),
+        )
+      }
+    }
+  }
+
+  /** Parse optional server unread-reaction fields from a conversation. */
+  private fun noteServerReactions(chat: JSONObject) {
+    val cid = chat.optLong("id").takeIf { it > 0 } ?: return
+    val countKeys =
+      listOf(
+        "unread_reactions",
+        "unread_reaction_count",
+        "unseen_reactions",
+        "unseen_reaction_count",
+        "new_reactions",
+        "reaction_unread_count",
+      )
+    val key = countKeys.firstOrNull { chat.has(it) && !chat.isNull(it) } ?: return
+    val raw = chat.optInt(key).coerceAtLeast(0)
+    if (raw == 0 && (dismissedReactionCounts[cid] ?: 0) > 0) {
+      // Server caught up (seen elsewhere): reset the local dismissal.
+      dismissedReactionCounts = dismissedReactionCounts - cid
+      api.store.dismissedReactionCounts = dismissedReactionCounts
+    }
+    serverReactionCounts = serverReactionCounts + (cid to raw)
+    if (raw > unseenReactionCount(cid)) {
+      val last = chat.optJSONObject("last_reaction")
+      val mid =
+        listOf(
+            chat.optLong("last_reaction_message_id"),
+            chat.optLong("unread_reaction_message_id"),
+            chat.optLong("reaction_message_id"),
+            last?.optLong("message_id") ?: 0L,
+          )
+          .firstOrNull { it > 0 } ?: 0L
+      val emoji =
+        chat.text("last_reaction_emoji")
+          .ifBlank { chat.text("reaction_emoji") }
+          .ifBlank { last?.text("emoji").orEmpty() }
+      if (mid > 0) addUnseenReaction(cid, mid, emoji)
+    }
+  }
+  /** Incoming chat sound; default on, persisted toggle in app settings. */
+  var chatSoundEnabled by mutableStateOf(api.store.chatSoundEnabled)
+  fun setChatSoundEnabled(enabled: Boolean) {
+    chatSoundEnabled = enabled
+    api.store.chatSoundEnabled = enabled
+  }
+  // Server pagination cursor for the chat list (the visible list is sorted
+  // locally, so its last row is not the server cursor).
+  private var chatsCursor = 0L
+  private val pendingCreateLock = Mutex()
+  private val soundedMessageIds = mutableSetOf<Long>()
+  // Readers/viewers already counted locally per message, so a repeated
+  // read/view event (the server re-emits unchanged cursors) and a
+  // read+view pair for the same person never double-count.
+  private val countedReaders = mutableSetOf<String>()
   var highlightId by mutableLongStateOf(0L)
   var jumpTarget by mutableLongStateOf(0L)
   var downloads by mutableStateOf<Map<Long, Float>>(emptyMap())
@@ -102,6 +260,127 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   private fun pageDone(key: String, received: Int) {
     pageLoading.remove(key)
     if (received < 30) pageEnded.add(key)
+  }
+
+  /** Last-activity instant of a chat (latest message first in the list). */
+  private fun chatActivityMillis(chat: JSONObject): Long {
+    val raw =
+      listOf(
+          chat.optJSONObject("last_message")?.text("created_at").orEmpty(),
+          chat.text("last_message_at"),
+          chat.text("updated_at"),
+          chat.text("created_at"),
+        )
+        .firstOrNull { it.isNotBlank() }
+        ?: return 0L
+    return runCatching { java.time.Instant.parse(raw).toEpochMilli() }
+      .recoverCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+      .recoverCatching {
+        java.time.LocalDateTime.parse(raw.take(19))
+          .toInstant(java.time.ZoneOffset.UTC)
+          .toEpochMilli()
+      }
+      .getOrDefault(0L)
+  }
+
+  private fun chatLastMessageId(chat: JSONObject): Long =
+    maxOf(
+      chat.optJSONObject("last_message")?.optLong("id") ?: 0L,
+      chat.optLong("last_message_id"),
+    )
+
+  /** Pinned first, then latest message/activity first. */
+  fun sortChats(list: List<JSONObject>): List<JSONObject> =
+    list
+      .filter { it.optLong("id") > 0 }
+      .distinctBy { it.optLong("id") }
+      .sortedWith(
+        compareByDescending<JSONObject> { it.optBoolean("pinned") }
+          .thenByDescending { chatActivityMillis(it) }
+          .thenByDescending { chatLastMessageId(it) }
+          .thenByDescending { it.optLong("id") }
+      )
+
+  private fun hiddenMap(): MutableMap<Long, Pair<Long, Long>> =
+    api.store.hiddenChats
+      .mapNotNull { entry ->
+        val p = entry.split(":")
+        val id = p.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+        id to ((p.getOrNull(1)?.toLongOrNull() ?: 0L) to (p.getOrNull(2)?.toLongOrNull() ?: 0L))
+      }
+      .toMap()
+      .toMutableMap()
+
+  private fun saveHidden(map: Map<Long, Pair<Long, Long>>) {
+    api.store.hiddenChats =
+      map.entries.map { (id, v) -> "$id:${v.first}:${v.second}" }.toSet()
+  }
+
+  /**
+   * Drop locally cleared/deleted chats from a server list so a sync never
+   * resurrects them. A chat returns only with a genuinely newer message
+   * than the one present when it was cleared/deleted.
+   */
+  private fun filterHidden(list: List<JSONObject>): List<JSONObject> {
+    val hidden = hiddenMap()
+    if (hidden.isEmpty()) return list
+    var changed = false
+    val kept =
+      list.filter { chat ->
+        val mark = hidden[chat.optLong("id")] ?: return@filter true
+        val newerMessage = chatLastMessageId(chat) > mark.first
+        val newerActivity =
+          (mark.first == 0L || chatLastMessageId(chat) == 0L) &&
+            chatActivityMillis(chat) > mark.second &&
+            mark.second > 0
+        if (newerMessage || newerActivity) {
+          hidden.remove(chat.optLong("id"))
+          changed = true
+          true
+        } else false
+      }
+    if (changed) saveHidden(hidden)
+    return kept
+  }
+
+  /**
+   * Remove a chat locally right now (clear/delete/leave/gone on server)
+   * and tombstone it so later syncs do not bring it back without a new
+   * message.
+   */
+  fun removeChatLocally(chat: JSONObject) {
+    val cid = chat.optLong("id").takeIf { it > 0 } ?: return
+    val hidden = hiddenMap()
+    val known = chats.firstOrNull { it.optLong("id") == cid } ?: chat
+    hidden[cid] =
+      maxOf(chatLastMessageId(known), chatLastMessageId(chat)) to
+        maxOf(chatActivityMillis(known), chatActivityMillis(chat), System.currentTimeMillis())
+    saveHidden(hidden)
+    chats = chats.filterNot { it.optLong("id") == cid }
+    if (selected?.optLong("id") == cid) {
+      selected = null
+      messages = emptyList()
+      pins = emptyList()
+    }
+  }
+
+  fun isNotFound(e: Throwable): Boolean {
+    val m = e.message.orEmpty()
+    return m.contains("پیدا نشد") || m.contains("not found", ignoreCase = true)
+  }
+
+  /** Move a chat to the top of its pinned group after new activity. */
+  private fun bumpChat(cid: Long) {
+    if (cid <= 0 || chats.none { it.optLong("id") == cid }) return
+    chats =
+      sortChats(
+        chats.map { c ->
+          if (c.optLong("id") != cid) c
+          else
+            JSONObject(c.toString())
+              .put("last_message_at", java.time.Instant.now().toString())
+        }
+      )
   }
 
   // Every user action runs through here: nothing an action does (missing JSON
@@ -167,7 +446,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   suspend fun refreshLists() {
-    chats = api.list("/conversations")
+    val page = api.list("/conversations")
+    chatsCursor = page.lastOrNull()?.optLong("id") ?: 0L
+    pageEnded.remove("chats")
+    if (page.size < 30) pageEnded.add("chats")
+    page.forEach { noteServerReactions(it) }
+    chats = sortChats(filterHidden(page))
     invitations = api.list("/invitations")
   }
 
@@ -179,32 +463,51 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   fun togglePinChat(chat: JSONObject) = launch {
     val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
     val pinned = !chat.optBoolean("pinned")
-    api.call("PUT", "/conversations/$cid/pin", obj("pinned" to pinned))
-    refreshLists()
+    // Optimistic local reorder; the sync below confirms it.
+    chats =
+      sortChats(
+        chats.map {
+          if (it.optLong("id") == cid) JSONObject(it.toString()).put("pinned", pinned) else it
+        }
+      )
+    try {
+      api.call("PUT", "/conversations/$cid/pin", obj("pinned" to pinned))
+    } catch (e: Throwable) {
+      if (isNotFound(e)) {
+        removeChatLocally(chat)
+        return@launch
+      }
+      throw e
+    }
+    runCatching { refreshLists() }
     error = if (pinned) "گفتگو سنجاق شد ✓" else "سنجاق گفتگو برداشته شد ✓"
   }
 
-  /** One-sided clear: history disappears only for me. */
+  /** One-sided clear: history disappears only for me, chat leaves my list. */
   fun clearHistory(chat: JSONObject) = launch {
     val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
-    api.call("POST", "/conversations/$cid/clear")
-    if (selected?.optLong("id") == cid) {
-      messages = emptyList()
-      pins = emptyList()
+    try {
+      api.call("POST", "/conversations/$cid/clear")
+    } catch (e: Throwable) {
+      // Already gone on the server (e.g. both sides deleted it): the local
+      // removal below is still the correct outcome, not an error.
+      if (!isNotFound(e)) throw e
     }
-    refreshLists()
+    removeChatLocally(chat)
+    runCatching { refreshLists() }
     error = "تاریخچه برای تو پاک شد ✓"
   }
 
   /** One-sided private-chat delete: peer keeps the chat and history. */
   fun deleteChatSelf(chat: JSONObject) = launch {
     val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
-    api.call("DELETE", "/conversations/$cid?scope=self")
-    if (selected?.optLong("id") == cid) {
-      selected = null
-      messages = emptyList()
+    try {
+      api.call("DELETE", "/conversations/$cid?scope=self")
+    } catch (e: Throwable) {
+      if (!isNotFound(e)) throw e
     }
-    refreshLists()
+    removeChatLocally(chat)
+    runCatching { refreshLists() }
     error = "گفتگو برای تو حذف شد ✓"
   }
 
@@ -212,9 +515,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (!pageGate("chats", true)) return
     launch {
       try {
-        val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
+        val before = chatsCursor.takeIf { it > 0 } ?: return@launch
         val next = api.list("/conversations?before=$before")
-        chats = (chats + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+        if (next.isNotEmpty()) chatsCursor = next.last().optLong("id")
+        next.forEach { noteServerReactions(it) }
+        chats = sortChats(filterHidden(chats + next))
         pageDone("chats", next.size)
       } finally {
         pageLoading.remove("chats")
@@ -246,16 +551,118 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     pendingFiles = emptyList()
     refreshMessages()
     val cid = chat.optLong("id")
-    if (cid > 0)
+    if (cid > 0 && selected?.optLong("id") == cid)
       pins = runCatching { api.list("/conversations/$cid/pins") }.getOrDefault(emptyList())
+  }
+
+  /**
+   * Open a private chat locally only. Nothing is created on the server
+   * (and the other user sees nothing) until the first message is sent;
+   * see [ensureRealChat]. An already-known real direct chat opens as-is.
+   */
+  fun openPendingDirect(user: JSONObject, identity: String = "") {
+    val peerId = user.optLong("id")
+    val existing =
+      chats.firstOrNull { c ->
+        c.text("kind") == "direct" &&
+          peerId > 0 &&
+          (c.optLong("peer_id") == peerId ||
+            c.optJSONObject("peer")?.optLong("id") == peerId ||
+            c.optLong("other_user_id") == peerId)
+      }
+    if (existing != null) {
+      openChat(existing)
+      return
+    }
+    val pending =
+      obj(
+        "id" to if (peerId > 0) -peerId else -1L,
+        "kind" to "direct",
+        "title" to user.text("name").ifBlank { user.text("username") },
+        "avatar_id" to user.optLong("avatar_id"),
+        "badge" to user.text("badge"),
+        "peer_id" to peerId,
+        "peer_online" to user.optBoolean("online"),
+        "peer_last_seen_at" to user.text("last_seen_at"),
+        "pending_direct" to true,
+        "pending_identity" to identity.ifBlank { user.text("username") },
+        "pending_peer_name" to user.text("name"),
+        "pending_peer_username" to user.text("username"),
+        "pending_peer_bio" to user.text("bio"),
+        "pending_peer_badge" to user.text("badge"),
+        "pending_peer_avatar_id" to user.optLong("avatar_id"),
+        "pending_peer_online" to user.optBoolean("online"),
+        "pending_peer_last_seen_at" to user.text("last_seen_at"),
+      )
+    selected = pending
+    reply = null
+    editing = null
+    pendingFiles = emptyList()
+    messages = emptyList()
+    pins = emptyList()
+    hasOlder = false
+  }
+
+  val selectedIsPendingDirect: Boolean
+    get() = selected?.optBoolean("pending_direct") == true
+
+  /**
+   * Materialize a pending direct chat on the server (first send only) and
+   * return the real conversation id. No-op for real chats.
+   */
+  private suspend fun ensureRealChat(): Long {
+    val current = selected ?: return 0L
+    if (current.optLong("id") > 0) return current.optLong("id")
+    if (!current.optBoolean("pending_direct")) return 0L
+    return pendingCreateLock.withLock {
+      val again = selected ?: return@withLock 0L
+      if (again.optLong("id") > 0) return@withLock again.optLong("id")
+      val identity = again.text("pending_identity")
+      if (identity.isBlank()) error("کاربر مقصد مشخص نیست")
+      val chat =
+        api.json("POST", "/conversations", obj("kind" to "direct", "identity" to identity))
+      // A chat the user had cleared/deleted locally must not stay hidden
+      // once they deliberately message again.
+      val hidden = hiddenMap()
+      if (hidden.remove(chat.optLong("id")) != null) saveHidden(hidden)
+      selected = chat
+      hasOlder = true
+      chat.optLong("id")
+    }
   }
 
   suspend fun refreshMessages() {
     val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return
     val loaded =
-      api.list("/conversations/$cid/messages").filter { it.optLong("id") > 0 }
-        .filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+      try {
+        api.list("/conversations/$cid/messages")
+      } catch (e: Throwable) {
+        if (isNotFound(e)) {
+          // Deleted on the server (e.g. both sides deleted it): drop it
+          // locally without an error and never resurrect it on sync.
+          selected?.let { removeChatLocally(it) }
+          return
+        }
+        throw e
+      }
+        .filter { it.optLong("id") > 0 }
+        .distinctBy { it.optLong("id") }
     if (selected?.optLong("id") != cid) return
+    loaded.forEach { m ->
+      if (m.optLong("sender_id") == userId && userId > 0) {
+        val flagged =
+          m.optBoolean("reactions_unseen") ||
+            m.optBoolean("unseen_reactions") ||
+            m.optBoolean("has_unseen_reactions") ||
+            m.optBoolean("reaction_unseen")
+        val entry =
+          m.optJSONArray("reactions")?.objects()?.firstOrNull {
+            it.optBoolean("unseen") || it.optBoolean("is_new") || it.optBoolean("new")
+          }
+        if (flagged || entry != null)
+          addUnseenReaction(cid, m.optLong("id"), entry?.text("emoji").orEmpty())
+      }
+    }
     messages = loaded
     hasOlder = loaded.size == 30
     val newest = loaded.firstOrNull()?.optLong("id") ?: 0
@@ -439,8 +846,61 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     return uploaded
   }
 
+  /**
+   * Post a message, materializing a pending direct chat atomically via
+   * POST /conversations/direct/messages (identity + message payload) so a
+   * failed first message leaves no empty conversation behind. Falls back
+   * to create-then-send on an older server without that endpoint.
+   * Returns the real conversation id.
+   */
+  private suspend fun postMessage(payload: JSONObject): Long {
+    val current = selected ?: error("گفتگویی انتخاب نشده است")
+    if (!current.optBoolean("pending_direct")) {
+      val cid = current.optLong("id").takeIf { it > 0 } ?: error("گفتگو نامعتبر است")
+      api.call("POST", "/conversations/$cid/messages", payload)
+      return cid
+    }
+    val identity = current.text("pending_identity")
+    if (identity.isBlank()) error("کاربر مقصد مشخص نیست")
+    val directPayload = JSONObject(payload.toString()).put("identity", identity)
+    val message =
+      try {
+        api.json("POST", "/conversations/direct/messages", directPayload)
+      } catch (e: Throwable) {
+        if (!isNotFound(e)) throw e
+        val cid = ensureRealChat().takeIf { it > 0 } ?: error("گفتگو ساخته نشد")
+        api.call("POST", "/conversations/$cid/messages", payload)
+        return cid
+      }
+    val cid =
+      listOf(
+          message.optLong("conversation_id"),
+          message.optJSONObject("conversation")?.optLong("id") ?: 0L,
+        )
+        .firstOrNull { it > 0 }
+        ?: run {
+          // Response carried no conversation id: resolve from the list.
+          refreshLists()
+          chats.firstOrNull {
+            it.text("kind") == "direct" && it.optLong("peer_id") == current.optLong("peer_id")
+          }?.optLong("id") ?: 0L
+        }
+    if (cid <= 0) error("گفتگو ساخته نشد")
+    val hidden = hiddenMap()
+    if (hidden.remove(cid) != null) saveHidden(hidden)
+    if (selected?.optBoolean("pending_direct") == true) {
+      selected =
+        JSONObject(current.toString())
+          .put("id", cid)
+          .put("pending_direct", false)
+          .put("deferred", false)
+      hasOlder = true
+    }
+    return cid
+  }
+
   fun send(text: String, onDone: () -> Unit) = launch {
-    val cid = selected?.optLong("id") ?: return@launch
+    var cid = selected?.optLong("id") ?: return@launch
     val edit = editing
     if (edit != null) {
       api.call(
@@ -453,6 +913,8 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       )
       if (selected?.optLong("id") == cid) editing = null
     } else {
+      // Upload first: if the user cancels, a pending direct chat still
+      // does not exist on the server.
       val media = uploadPending(cid)
       val payload =
         obj(
@@ -468,29 +930,41 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         if (previous?.first == signature) previous.second else UUID.randomUUID().toString()
       pendingSends[cid] = signature to requestID
       payload.put("client_id", requestID)
-      api.call("POST", "/conversations/$cid/messages", payload)
+      try {
+        // First message in a pending direct chat creates it now.
+        cid = postMessage(payload)
+      } catch (e: Throwable) {
+        if (isNotFound(e) && cid > 0) {
+          selected?.takeIf { it.optLong("id") == cid }?.let { removeChatLocally(it) }
+          runCatching { refreshLists() }
+          return@launch
+        }
+        media.forEach { runCatching { api.call("DELETE", "/media/${it.optLong("id")}") } }
+        throw e
+      }
       if (pendingSends[cid]?.second == requestID) pendingSends.remove(cid)
       if (selected?.optLong("id") == cid) {
         reply = null
         pendingFiles = emptyList()
       }
+      bumpChat(cid)
     }
     onDone()
     if (selected?.optLong("id") == cid) refreshMessages()
     refreshLists()
+    if (selected?.optLong("id") == cid)
+      chats.firstOrNull { it.optLong("id") == cid }?.let { selected = it }
   }
 
   fun sendLocation(lat: Double, lon: Double) = launch {
-    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
-    api.call(
-      "POST",
-      "/conversations/$cid/messages",
-      obj(
-        "client_id" to UUID.randomUUID().toString(),
-        "kind" to "location",
-        "body" to obj("latitude" to lat, "longitude" to lon).toString(),
-      ),
-    )
+    val cid =
+      postMessage(
+        obj(
+          "client_id" to UUID.randomUUID().toString(),
+          "kind" to "location",
+          "body" to obj("latitude" to lat, "longitude" to lon).toString(),
+        )
+      )
     if (selected?.optLong("id") == cid) refreshMessages()
     refreshLists()
   }
@@ -533,7 +1007,28 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       runCatching { pins = api.list("/conversations/$cid/pins") }
   }
 
-  private fun adjustReaction(mid: Long, emoji: String, delta: Int) {
+  private fun normalizeEmoji(emoji: String) = if (emoji == "❤️") "❤" else emoji
+
+  /** My current reaction on a message, from local state or the server flag. */
+  fun myReactionOn(m: JSONObject): String? {
+    val mid = m.optLong("id")
+    myReactions[mid]?.let { return normalizeEmoji(it) }
+    if (mid in liked) return "❤"
+    return m.optJSONArray("reactions")?.objects()
+      ?.firstOrNull { it.optBoolean("mine") }
+      ?.text("emoji")
+      ?.let { normalizeEmoji(it) }
+  }
+
+  private fun setMyReaction(mid: Long, emoji: String?) {
+    myReactions = if (emoji == null) myReactions - mid else myReactions + (mid to emoji)
+    api.store.myReactions = myReactions
+    liked = if (emoji == "❤") liked + mid else liked - mid
+    api.store.liked = liked
+  }
+
+  private fun adjustReaction(mid: Long, emoji: String, delta: Int, mineAfter: Boolean) {
+    val target = normalizeEmoji(emoji)
     messages =
       messages.map { msg ->
         if (msg.optLong("id") != mid) msg
@@ -542,12 +1037,18 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
               val copy = JSONObject(msg.toString())
               val reactions =
                 copy.optJSONArray("reactions")?.objects()?.toMutableList() ?: mutableListOf()
-              val entry = reactions.firstOrNull { it.text("emoji") == emoji }
+              val entry =
+                reactions.firstOrNull { normalizeEmoji(it.text("emoji")) == target }
               if (entry == null) {
-                if (delta > 0) reactions.add(obj("emoji" to emoji, "count" to delta))
+                if (delta > 0)
+                  reactions.add(obj("emoji" to target, "count" to delta, "mine" to mineAfter))
               } else {
                 val next = entry.optInt("count") + delta
-                if (next <= 0) reactions.remove(entry) else entry.put("count", next)
+                if (next <= 0) reactions.remove(entry)
+                else {
+                  entry.put("count", next)
+                  entry.put("mine", mineAfter)
+                }
               }
               copy.put("reactions", JSONArray(reactions))
               copy
@@ -557,39 +1058,34 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   /** Telegram-style heart toggle: like, tap again to unlike. */
-  fun toggleHeart(m: JSONObject) = launch {
-    val mid = m.optLong("id")
-    if (mid <= 0) return@launch
-    if (mid in liked) {
-      // Empty emoji clears my reaction on the server.
-      api.call("PUT", "/messages/$mid/reaction", obj("emoji" to ""))
-      liked = liked - mid
-      api.store.liked = liked
-      adjustReaction(mid, "❤", -1)
-    } else {
-      api.call("PUT", "/messages/$mid/reaction", obj("emoji" to "❤"))
-      liked = liked + mid
-      api.store.liked = liked
-      adjustReaction(mid, "❤", +1)
-    }
-  }
+  fun toggleHeart(m: JSONObject) = reactEmoji(m, "❤")
 
-  /** Tap on a reaction chip: mine toggles off, others' adds my reaction. */
-  fun reactEmoji(m: JSONObject, emoji: String) {
-    if (emoji == "❤" || emoji == "❤️") toggleHeart(m)
-    else
-      launch {
-        val mid = m.optLong("id")
-        if (mid <= 0) return@launch
-        val wasLiked = mid in liked
-        api.call("PUT", "/messages/$mid/reaction", obj("emoji" to emoji))
-        if (wasLiked) {
-          liked = liked - mid
-          api.store.liked = liked
-          adjustReaction(mid, "❤", -1)
-        }
-        adjustReaction(mid, emoji, +1)
-      }
+  /**
+   * Tap a reaction chip / picker emoji: if it is already my reaction it is
+   * removed, otherwise it becomes (or replaces) my reaction. Applied
+   * optimistically first, then confirmed via the API toggle
+   * (PUT emoji, or empty emoji to clear); rolled back on failure.
+   */
+  fun reactEmoji(m: JSONObject, rawEmoji: String) = launch {
+    val mid = m.optLong("id")
+    if (mid <= 0 || rawEmoji.isBlank()) return@launch
+    val emoji = normalizeEmoji(rawEmoji)
+    val current = myReactionOn(m)
+    val removing = current == emoji
+    // Optimistic update.
+    if (current != null) adjustReaction(mid, current, -1, mineAfter = false)
+    if (!removing) adjustReaction(mid, emoji, +1, mineAfter = true)
+    setMyReaction(mid, if (removing) null else emoji)
+    try {
+      // Empty emoji clears my reaction on the server.
+      api.call("PUT", "/messages/$mid/reaction", obj("emoji" to if (removing) "" else emoji))
+    } catch (e: Throwable) {
+      // Roll back to the previous reaction.
+      if (!removing) adjustReaction(mid, emoji, -1, mineAfter = false)
+      if (current != null) adjustReaction(mid, current, +1, mineAfter = true)
+      setMyReaction(mid, current)
+      throw e
+    }
   }
 
   fun forward(m: JSONObject, target: JSONObject) = launch {
@@ -605,6 +1101,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
   fun create(kind: String, title: String, slug: String, visibility: String, identity: String) =
     launch {
+      if (kind == "direct") {
+        // Private chats are local-only until the first message.
+        val user = api.json("GET", "/users/lookup?identity=" + Uri.encode(identity.trim()))
+        openPendingDirect(user, identity.trim())
+        return@launch
+      }
       val chat =
         api.json(
           "POST",
@@ -743,18 +1245,17 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun poll(question: String, options: List<String>) = launch {
-    val cid = selected?.optLong("id")?.takeIf { it > 0 } ?: return@launch
-    api.call(
-      "POST",
-      "/conversations/$cid/messages",
-      obj(
-        "client_id" to UUID.randomUUID().toString(),
-        "kind" to "poll",
-        "body" to question,
-        "options" to JSONArray(options),
-      ),
-    )
+    val cid =
+      postMessage(
+        obj(
+          "client_id" to UUID.randomUUID().toString(),
+          "kind" to "poll",
+          "body" to question,
+          "options" to JSONArray(options),
+        )
+      )
     if (selected?.optLong("id") == cid) refreshMessages()
+    refreshLists()
   }
 
   fun setProfileAvatar(uri: Uri) = launch {
@@ -768,10 +1269,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     val user =
       runCatching { api.json("GET", "/users/lookup?identity=" + Uri.encode(identity)) }.getOrNull()
     if (user != null) {
-      val chat = api.json("POST", "/conversations", obj("kind" to "direct", "identity" to identity))
-      selected = chat
-      refreshLists()
-      refreshMessages()
+      openPendingDirect(user, identity)
     } else {
       val chat = api.json("POST", "/conversations/join", obj("slug" to identity))
       selected = chat
@@ -799,6 +1297,24 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         it.optLong("id") == messageID
       }
     if (selected?.optLong("id") != cid) return
+    if (updated != null && updated.optLong("sender_id") == userId && userId > 0) {
+      val before = messages.firstOrNull { it.optLong("id") == messageID }
+      val beforeReactions = before?.optJSONArray("reactions")?.objects().orEmpty()
+      val afterReactions = updated.optJSONArray("reactions")?.objects().orEmpty()
+      val beforeTotal = beforeReactions.sumOf { it.optInt("count") }
+      val afterTotal = afterReactions.sumOf { it.optInt("count") }
+      // Someone else reacted to my message (not my own reaction change).
+      if (before != null && afterTotal > beforeTotal) {
+        val grown =
+          afterReactions.firstOrNull { entry ->
+            entry.optInt("count") >
+              (beforeReactions
+                .firstOrNull { normalizeEmoji(it.text("emoji")) == normalizeEmoji(entry.text("emoji")) }
+                ?.optInt("count") ?: 0) && !entry.optBoolean("mine")
+          }
+        if (grown != null) addUnseenReaction(cid, messageID, grown.text("emoji"))
+      }
+    }
     messages =
       (messages.filterNot { it.optLong("id") == messageID } + listOfNotNull(updated))
         .filter { it.optLong("id") > 0 }
@@ -811,30 +1327,171 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
-  /** Live seen receipts: mark my messages up to the reader's cursor. */
-  private fun applyRead(event: JSONObject) {
+  /**
+   * Live seen/view counts, updated in place on the open chat's messages:
+   * no reload, no loading state, no list refresh.
+   *
+   * Handles the server's cursor event
+   * (`message.read {conversation_id, user_id, message_id, reader}`) and
+   * view events (`message.viewed` / `message.views` / `message.seen` …),
+   * which may carry authoritative `views` / `view_count` / `seen_count`
+   * for one message, a nested `message`, or a `messages`/`updates` array
+   * of per-message counts. Authoritative counts win (monotonically, so a
+   * racing stale event cannot make a count flicker backwards); without
+   * them the reader/viewer is counted once per message — for every
+   * sender, not just my own messages, so group seen eyes and channel
+   * view counts move live too. `seen_count` is incremented, never reset
+   * to the (server-capped) `seen_by` length.
+   */
+  private fun applyReadOrView(event: JSONObject) {
     val cid = event.optLong("conversation_id")
-    val readerId = event.optLong("user_id")
-    val upTo = event.optLong("message_id")
-    if (selected?.optLong("id") != cid || readerId <= 0L || readerId == userId || upTo <= 0L)
-      return
-    val reader = event.optJSONObject("reader")
-    messages =
+    if (cid > 0 && selected?.optLong("id") != cid) return
+    if (messages.isEmpty()) return
+    val type = event.text("type")
+    val isViewEvent = "view" in type
+    val reader =
+      event.optJSONObject("reader") ?: event.optJSONObject("viewer")
+        ?: event.optJSONObject("user") ?: event.optJSONObject("actor")
+    val readerId =
+      listOf(
+          event.optLong("user_id"),
+          event.optLong("viewer_id"),
+          event.optLong("reader_id"),
+          event.optLong("actor_id"),
+          reader?.optLong("id") ?: 0L,
+        )
+        .firstOrNull { it > 0 } ?: 0L
+    val upTo =
+      listOf(
+          event.optLong("message_id"),
+          event.optLong("read_id"),
+          event.optLong("up_to_message_id"),
+          event.optJSONObject("message")?.optLong("id") ?: 0L,
+        )
+        .firstOrNull { it > 0 } ?: 0L
+
+    // Authoritative per-message counts, keyed by message id.
+    val authoritative = mutableMapOf<Long, Pair<Long?, Long?>>()
+    fun noteCounts(o: JSONObject) {
+      val mid =
+        listOf(o.optLong("message_id"), o.optLong("id")).firstOrNull { it > 0 } ?: return
+      val views =
+        listOf("views", "view_count", "views_count")
+          .firstOrNull { o.has(it) && !o.isNull(it) }
+          ?.let { o.optLong(it) }
+      val seen =
+        listOf("seen_count", "seen", "read_count")
+          .firstOrNull { o.has(it) && !o.isNull(it) && o.opt(it) is Number }
+          ?.let { o.optLong(it) }
+      if (views != null || seen != null) authoritative[mid] = views to seen
+    }
+    noteCounts(event)
+    event.optJSONObject("message")?.let { noteCounts(it) }
+    listOf("messages", "updates", "items", "counts").forEach { key ->
+      event.optJSONArray(key)?.objects()?.forEach { noteCounts(it) }
+    }
+    if (authoritative.isEmpty() && (readerId <= 0L || upTo <= 0L)) return
+
+    val channel = selected?.text("kind") == "channel"
+    var changed = false
+    val updated =
       messages.map { m ->
-        if (m.optLong("sender_id") != userId || m.optLong("id") > upTo) m
+        val mid = m.optLong("id")
+        val counts = authoritative[mid]
+        // Cursor events cover everything up to the cursor; a bare view
+        // event covers only its own message.
+        val inRange =
+          counts != null ||
+            (readerId > 0L && m.optLong("sender_id") != readerId &&
+              (if (isViewEvent) mid == upTo else mid in 1..upTo))
+        if (!inRange) m
         else {
           val copy = JSONObject(m.toString())
-          val seenBy = copy.optJSONArray("seen_by") ?: org.json.JSONArray()
-          val already =
-            (0 until seenBy.length()).any { seenBy.optJSONObject(it)?.optLong("id") == readerId }
-          if (!already) {
-            seenBy.put(reader ?: JSONObject().put("id", readerId))
-            copy.put("seen_by", seenBy)
-            copy.put("seen_count", seenBy.length())
+          var touched = false
+          if (counts?.first != null && counts.first!! > copy.optLong("views")) {
+            copy.put("views", counts.first)
+            touched = true
+          }
+          if (counts?.second != null && counts.second!! > copy.optLong("seen_count")) {
+            copy.put("seen_count", counts.second)
+            touched = true
+          }
+          // My own read/view is already in the loaded counts (the fetch
+          // that recorded it returned them); only authoritative counts
+          // from my own events may move them, never a local increment.
+          if (readerId > 0L && readerId != userId &&
+              readerId != m.optLong("sender_id") &&
+              (isViewEvent || mid in 1..upTo)) {
+            val seenBy = copy.optJSONArray("seen_by") ?: JSONArray()
+            val alreadyListed =
+              (0 until seenBy.length()).any {
+                seenBy.optJSONObject(it)?.optLong("id") == readerId
+              }
+            val key = "${selected?.optLong("id")}:$mid:$readerId"
+            if (!alreadyListed && key !in countedReaders) {
+              countedReaders.add(key)
+              if (countedReaders.size > 10000) countedReaders.clear()
+              // Only list readers we can name; an id-only row would show
+              // blank in the seen-by dialog (it refetches from server).
+              if (reader != null &&
+                  (reader.text("name").isNotBlank() || reader.text("username").isNotBlank())) {
+                seenBy.put(reader)
+                copy.put("seen_by", seenBy)
+              }
+              if (counts?.second == null)
+                copy.put(
+                  "seen_count",
+                  maxOf(copy.optLong("seen_count") + 1, seenBy.length().toLong()),
+                )
+              // A channel read implies a view (one per viewer, sender
+              // excluded) unless the event already gave the real count.
+              if ((channel || isViewEvent) && counts?.first == null)
+                copy.put("views", copy.optLong("views") + 1)
+              touched = true
+            }
+          }
+          if (touched) changed = true
+          if (touched) copy else m
+        }
+      }
+    if (changed) messages = updated
+  }
+
+  /** Story view count, in place on the loaded story list. */
+  private fun applyStoryView(event: JSONObject) {
+    val sid =
+      listOf(event.optLong("story_id"), event.optLong("id")).firstOrNull { it > 0 } ?: return
+    val authoritative =
+      listOf("view_count", "views", "views_count")
+        .firstOrNull { event.has(it) && !event.isNull(it) }
+        ?.let { event.optLong(it) }
+    val viewerId =
+      listOf(event.optLong("user_id"), event.optLong("viewer_id"))
+        .firstOrNull { it > 0 } ?: 0L
+    var changed = false
+    val updated =
+      storyList.map { story ->
+        if (story.optLong("id") != sid) story
+        else {
+          val copy = JSONObject(story.toString())
+          when {
+            authoritative != null && authoritative > copy.optLong("view_count") -> {
+              copy.put("view_count", authoritative)
+              changed = true
+            }
+            authoritative == null && viewerId > 0L && viewerId != userId -> {
+              val key = "story:$sid:$viewerId"
+              if (key !in countedReaders) {
+                countedReaders.add(key)
+                copy.put("view_count", copy.optLong("view_count") + 1)
+                changed = true
+              }
+            }
           }
           copy
         }
       }
+    if (changed) storyList = updated
   }
 
   private fun connect() {
@@ -866,23 +1523,118 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                     refreshLists()
                     if (selected != null) refreshMessages()
                   }
-                  "message.read" -> {
+                  "message.read",
+                  "message.seen" -> {
                     if (e.optLong("user_id") == userId) {
                       // Read on another device / just now: badge drops live.
+                      // Counts still update in place if the event carries
+                      // them; never reload messages for a read receipt.
+                      applyReadOrView(e)
                       clearUnread(e.optLong("conversation_id"))
                       refreshLists()
                       clearUnread(e.optLong("conversation_id"))
-                    } else applyRead(e)
+                    } else applyReadOrView(e)
+                  }
+                  // Channel/story view counts: in place only, no reload.
+                  "message.viewed",
+                  "message.view",
+                  "message.views",
+                  "message.view_count",
+                  "conversation.viewed",
+                  "views.updated" -> applyReadOrView(e)
+                  "story.viewed",
+                  "story.view",
+                  "story.views" -> applyStoryView(e)
+                  "conversation.deleted" -> {
+                    val cid = e.optLong("conversation_id")
+                    chats.firstOrNull { it.optLong("id") == cid }?.let { removeChatLocally(it) }
+                      ?: selected?.takeIf { it.optLong("id") == cid }?.let {
+                        removeChatLocally(it)
+                      }
+                    runCatching { refreshLists() }
                   }
                   "message.created",
                   "message.updated",
                   "message.deleted",
                   "conversation.updated" -> {
+                    val created = e.text("type") == "message.created"
+                    val cid = e.optLong("conversation_id")
+                    val mid = e.optLong("message_id")
+                    if (created) bumpChat(cid)
                     applyIncoming(e)
-                    // Chat-list preview/unread must follow realtime events
-                    // even when another (or no) chat is open.
+                    // Chat-list preview/unread/order must follow realtime
+                    // events even when another (or no) chat is open.
                     refreshLists()
+                    if (created && chatSoundEnabled && mid > 0 && mid !in soundedMessageIds) {
+                      // Sender from the event if present, else from the
+                      // refreshed list preview / open messages. Never beep
+                      // for my own messages.
+                      val senderId =
+                        listOf(
+                            e.optLong("sender_id"),
+                            e.optJSONObject("message")?.optLong("sender_id") ?: 0L,
+                            e.optJSONObject("sender")?.optLong("id") ?: 0L,
+                            messages.firstOrNull { it.optLong("id") == mid }
+                              ?.optLong("sender_id") ?: 0L,
+                            chats
+                              .firstOrNull { it.optLong("id") == cid }
+                              ?.optJSONObject("last_message")
+                              ?.takeIf { it.optLong("id") == mid }
+                              ?.optLong("sender_id") ?: 0L,
+                          )
+                          .firstOrNull { it > 0 } ?: 0L
+                      val muted =
+                        chats.firstOrNull { it.optLong("id") == cid }?.optBoolean("muted") ==
+                          true
+                      if (senderId > 0 && senderId != userId && !muted) {
+                        soundedMessageIds.add(mid)
+                        if (soundedMessageIds.size > 200) soundedMessageIds.clear()
+                        ChatSound.playIncoming()
+                      } else if (senderId == userId) {
+                        soundedMessageIds.add(mid)
+                      }
+                    }
                     runCatching { syncInbox(api) }
+                  }
+                  "reaction.created",
+                  "reaction.updated",
+                  "message.reaction",
+                  "message.reacted" -> {
+                    val cid = e.optLong("conversation_id")
+                    val mid =
+                      listOf(e.optLong("message_id"), e.optJSONObject("message")?.optLong("id") ?: 0L)
+                        .firstOrNull { it > 0 } ?: 0L
+                    val actorId =
+                      listOf(
+                          e.optLong("user_id"),
+                          e.optLong("actor_id"),
+                          e.optJSONObject("user")?.optLong("id") ?: 0L,
+                          e.optJSONObject("actor")?.optLong("id") ?: 0L,
+                        )
+                        .firstOrNull { it > 0 } ?: 0L
+                    val targetSender =
+                      listOf(
+                          e.optLong("message_sender_id"),
+                          e.optJSONObject("message")?.optLong("sender_id") ?: 0L,
+                        )
+                        .firstOrNull { it > 0 } ?: 0L
+                    val mineTarget =
+                      targetSender == userId ||
+                        messages.any { it.optLong("id") == mid && it.optLong("sender_id") == userId }
+                    if (actorId != userId && (mineTarget || targetSender == 0L)) {
+                      addUnseenReaction(
+                        cid,
+                        mid,
+                        e.text("emoji").ifBlank {
+                          e.optJSONObject("reaction")?.text("emoji").orEmpty()
+                        },
+                        e.optJSONObject("user")?.text("name").orEmpty()
+                          .ifBlank { e.optJSONObject("actor")?.text("name").orEmpty() },
+                      )
+                      bumpChat(cid)
+                    }
+                    if (selected?.optLong("id") == cid) refreshMessages()
+                    refreshLists()
                   }
                   "invitation.created" -> invitations = api.list("/invitations")
                   "typing" -> {

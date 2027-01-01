@@ -39,14 +39,21 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "users" to "کاربران",
         "roles" to "نقش‌ها",
         "settings" to "محدودیت‌ها",
+        "forced" to "عضویت اجباری",
         "retention" to "پاک‌سازی",
         "explore" to "اکسپلور",
         "reports" to "گزارش‌ها",
       )
-      .filter { permissions.optBoolean("*") || permissions.optBoolean("admin.${it.first}") }
+      .filter {
+        permissions.optBoolean("*") ||
+          permissions.optBoolean("admin.${it.first}") ||
+          // Forced membership used to live under settings; keep it visible
+          // for admins who only have that permission.
+          (it.first == "forced" && permissions.optBoolean("admin.settings"))
+      }
   val icons =
     mapOf(
-      "users" to "👥", "roles" to "🛡️", "settings" to "🎛️",
+      "users" to "👥", "roles" to "🛡️", "settings" to "🎛️", "forced" to "🔒",
       "retention" to "🧹", "explore" to "🧭", "reports" to "🚩",
     )
   Column(Modifier.fillMaxSize()) {
@@ -95,6 +102,7 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "users" -> AdminUsers(vm)
         "roles" -> AdminRoles(vm)
         "settings" -> AdminSettings(vm)
+        "forced" -> AdminForcedMembership(vm)
         "retention" -> AdminRetention(vm)
         "explore" -> AdminExplore(vm)
         "reports" -> AdminReports(vm)
@@ -190,6 +198,8 @@ fun UserDialog(
   var banned by remember { mutableStateOf(user.optBoolean("banned")) }
   var delete by remember { mutableStateOf(false) }
   var confirmSave by remember { mutableStateOf(false) }
+  val usernameAvailability =
+    rememberAvailability(vm, "user", username, current = user.text("username"))
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("کاربر #${user.optLong("id")}") },
@@ -199,7 +209,7 @@ fun UserDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Field(name, { name = it }, "نام")
-        Field(username, { username = it }, "آیدی")
+        Field(username, { username = it }, "آیدی", error = usernameAvailability.error)
         Field(email, { email = it }, "ایمیل")
         Field(role, { role = it }, "شماره نقش")
         OutlinedTextField(
@@ -218,7 +228,13 @@ fun UserDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = { confirmSave = true }) { Text("ذخیره") }
+      TextButton(
+        onClick = {
+          if (usernameAvailability.error == null && !usernameAvailability.checking)
+            confirmSave = true
+        },
+        enabled = usernameAvailability.error == null && !usernameAvailability.checking,
+      ) { Text("ذخیره") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
   )
@@ -453,7 +469,6 @@ fun AdminSettings(vm: MessengerViewModel) {
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    ForcedChannelSettings(vm)
     StorageSettings(vm)
     Text("سقف‌های عمومی", style = MaterialTheme.typography.titleLarge)
     listOf(
@@ -528,7 +543,10 @@ fun AdminRetention(vm: MessengerViewModel) {
     Text("پاک‌سازی قدیمی‌ها", style = MaterialTheme.typography.titleLarge)
     Field(days, { days = it }, "قدیمی‌تر از چند روز؟ ۳، ۷، ۱۰، ۲۰…")
     ModePicker(mode) { mode = it }
-    Text("عکس فعال کاربران، گروه‌ها و کانال‌ها از پاک‌سازی پیام‌ها مستثناست.")
+    Text(
+      "عکس فعال کاربران، گروه‌ها و کانال‌ها از پاک‌سازی پیام‌ها مستثناست. " +
+        "کانال‌هایی که در بخش اکسپلور «معاف از پاک‌سازی» شده‌اند هم پیام و فایلشان حذف نمی‌شود."
+    )
     Button(
       colors = signalButtonColors(),
       onClick = {
@@ -576,6 +594,7 @@ fun AdminExplore(vm: MessengerViewModel) {
   var selected by remember { mutableStateOf<JSONObject?>(null) }
   var badge by remember { mutableStateOf("") }
   var show by remember { mutableStateOf(true) }
+  var cleanupExempt by remember { mutableStateOf(false) }
   var confirmSave by remember { mutableStateOf(false) }
   fun search() {
     vm.launch {
@@ -626,6 +645,7 @@ fun AdminExplore(vm: MessengerViewModel) {
                 selected = c
                 badge = c.text("badge")
                 show = c.optBoolean("explore")
+                cleanupExempt = c.optBoolean("cleanup_exempt")
               },
           ) {
             Row(
@@ -642,7 +662,8 @@ fun AdminExplore(vm: MessengerViewModel) {
                 Text(
                   (if (c.text("kind") == "channel") "کانال" else "گروه") +
                     " · @${c.text("slug")} · شناسه ${c.optLong("id")}" +
-                    if (c.optBoolean("explore")) " · در اکسپلور" else "",
+                    (if (c.optBoolean("explore")) " · در اکسپلور" else "") +
+                    if (c.optBoolean("cleanup_exempt")) " · معاف از پاک‌سازی" else "",
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   style = MaterialTheme.typography.bodySmall,
                 )
@@ -693,6 +714,28 @@ fun AdminExplore(vm: MessengerViewModel) {
           Text("نمایش در اکسپلور")
         }
       }
+      if (c.text("kind") == "channel")
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Switch(cleanupExempt, { cleanupExempt = it }, colors = signalSwitchColors())
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text("معاف از پاک‌سازی")
+              Text(
+                "پیام‌ها و فایل‌های این کانال در پاک‌سازی قدیمی‌ها حذف نمی‌شوند.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
+          }
+        }
       if (show && c.text("visibility") != "public")
         Text(
           "این گفتگو عمومی نیست؛ برای نمایش در اکسپلور اول باید عمومی شود.",
@@ -721,18 +764,19 @@ fun AdminExplore(vm: MessengerViewModel) {
   if (confirmSave && selected != null)
     ConfirmDialog(
       title = "ذخیره تنظیمات اکسپلور؟",
-      text = "نمایش در اکسپلور و تیک «${selected!!.text("title")}» تغییر می‌کند.",
+      text =
+        "نمایش در اکسپلور، تیک و معافیت از پاک‌سازی «${selected!!.text("title")}» تغییر می‌کند.",
       confirmLabel = "ذخیره",
       danger = false,
       onDismiss = { confirmSave = false },
     ) {
       val target = selected!!.optLong("id")
       vm.launch {
-        vm.api.call(
-          "PATCH",
-          "/admin/conversations/$target",
-          obj("explore" to show, "badge" to badge),
-        )
+        val payload = obj("explore" to show, "badge" to badge)
+        // Cleanup exemption is per selected channel; groups don't send it.
+        if (selected!!.text("kind") == "channel")
+          payload.put("cleanup_exempt", cleanupExempt)
+        vm.api.call("PATCH", "/admin/conversations/$target", payload)
         vm.error = "تنظیمات اکسپلور با موفقیت ذخیره شد ✓"
         selected = null
         search()
@@ -741,68 +785,263 @@ fun AdminExplore(vm: MessengerViewModel) {
 }
 
 
+fun isForcedConversation(c: JSONObject): Boolean =
+  c.optBoolean("forced") ||
+    c.optBoolean("forced_membership") ||
+    c.optBoolean("is_forced") ||
+    c.optBoolean("forced_member")
+
+private fun withForcedFlag(c: JSONObject, forced: Boolean): JSONObject =
+  JSONObject(c.toString())
+    .put("forced", forced)
+    .put("forced_membership", forced)
+    .put("is_forced", forced)
+
+/**
+ * Forced membership for channels AND groups, in its own admin tab.
+ *
+ * API contract:
+ *   GET /admin/conversations?kind=group|channel&q=&before=&limit=30
+ *     -> [conversation, ...] with forced: Boolean (kind omitted = both).
+ *        Cursor pagination by conversation id (`before`), page size 30.
+ *   GET /admin/forced-memberships?before=&limit=
+ *     -> [conversation, ...] currently forced (used to mark rows when a
+ *        payload lacks the forced flag).
+ *   POST /admin/forced-memberships {"conversation_id": id}
+ *     -> apply forced membership (joins everyone, blocks leaving).
+ *   DELETE /admin/forced-memberships/{conversation_id}
+ *     -> cancel forced membership (nobody is kicked).
+ * Conversation payloads carry forced / forced_membership so clients can
+ * hide "leave" for forced chats. Legacy fallbacks (older server):
+ * PUT /admin/forced-channel for channels, PATCH /admin/conversations/{id}
+ * {"forced": ...} for groups.
+ */
 @Composable
-fun ForcedChannelSettings(vm: MessengerViewModel) {
-  var current by remember { mutableStateOf<JSONObject?>(null) }
+fun AdminForcedMembership(vm: MessengerViewModel) {
+  var kind by remember { mutableStateOf("all") }
   var query by remember { mutableStateOf("") }
-  var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-  fun load() {
+  var items by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var end by remember { mutableStateOf(false) }
+  var loading by remember { mutableStateOf(false) }
+  var cursor by remember { mutableLongStateOf(0L) }
+  var generation by remember { mutableIntStateOf(0) }
+  var toggling by remember { mutableStateOf<Set<Long>>(emptySet()) }
+  var forcedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+  fun parseList(raw: String): List<JSONObject> {
+    val trimmed = raw.trim()
+    if (trimmed.startsWith("[")) return org.json.JSONArray(trimmed).objects()
+    val obj = JSONObject(trimmed)
+    return (obj.optJSONArray("items") ?: obj.optJSONArray("conversations") ?: org.json.JSONArray())
+      .objects()
+  }
+
+  fun load(reset: Boolean = false) {
+    if (loading && !reset) return
+    if (!reset && end) return
+    if (reset) {
+      end = false
+      cursor = 0L
+      generation++
+    }
+    val gen = generation
+    val kindArg = kind
+    val queryArg = query.trim()
+    loading = true
     vm.launch {
-      val r = vm.api.json("GET", "/admin/forced-channel")
-      current = r.optJSONObject("conversation")
+      try {
+        val before = if (reset) 0L else cursor
+        if (reset) {
+          // Mark rows from the forced list too, in case a payload lacks
+          // the forced flag (older server).
+          forcedIds =
+            runCatching {
+                val ids = mutableSetOf<Long>()
+                var forcedBefore = 0L
+                repeat(10) {
+                  val forcedPage =
+                    parseList(
+                      vm.api.call(
+                        "GET",
+                        "/admin/forced-memberships?limit=100" +
+                          if (forcedBefore > 0) "&before=$forcedBefore" else "",
+                      )
+                    )
+                  if (forcedPage.isEmpty()) return@repeat
+                  forcedPage.forEach { ids.add(it.optLong("id")) }
+                  forcedBefore = forcedPage.last().optLong("id")
+                  if (forcedPage.size < 100) return@runCatching ids
+                }
+                ids
+              }
+              .recoverCatching {
+                val legacy =
+                  vm.api.json("GET", "/admin/forced-channel")
+                    .optJSONObject("conversation")?.optLong("id") ?: 0L
+                if (legacy > 0) setOf(legacy) else emptySet()
+              }
+              .getOrDefault(emptySet())
+        }
+        val page =
+          vm.api
+            .list(
+              "/admin/conversations?limit=30&q=${android.net.Uri.encode(queryArg)}" +
+                (if (kindArg != "all") "&kind=$kindArg" else "") +
+                if (before > 0) "&before=$before" else ""
+            )
+            .map { c ->
+              if (c.optLong("id") in forcedIds) withForcedFlag(c, true) else c
+            }
+        if (gen != generation) return@launch
+        if (page.isNotEmpty()) cursor = page.last().optLong("id")
+        val visible =
+          page.filter {
+            (it.text("kind") == "channel" || it.text("kind") == "group") &&
+              (kindArg == "all" || it.text("kind") == kindArg)
+          }
+        val merged =
+          if (reset) visible else (items + visible).distinctBy { it.optLong("id") }
+        if (page.size < 30 || (!reset && merged.size == items.size)) end = true
+        items = merged
+      } finally {
+        if (gen == generation) loading = false
+      }
     }
   }
-  LaunchedEffect(Unit) { load() }
-  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Text("عضویت اجباری کانال", style = MaterialTheme.typography.titleLarge)
-    Text(
-      if (current != null)
-        "کانال فعلی: ${current!!.text("title")} · @${current!!.text("slug")} — کاربران تازه بعد از ثبت‌نام خودکار عضو می‌شوند."
-      else "کانالی تعیین نشده است؛ کاربران تازه خودکار عضو کانالی نمی‌شوند.",
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Box(Modifier.weight(1f)) { Field(query, { query = it }, "جستجوی کانال؛ عنوان، آیدی یا شناسه") }
-      Button(
-        onClick = {
-          vm.launch {
-            results =
-              vm.api
-                .list("/admin/conversations?q=${android.net.Uri.encode(query.trim())}")
-                .filter { it.text("kind") == "channel" }
+
+  LaunchedEffect(kind, query) {
+    kotlinx.coroutines.delay(if (query.isEmpty()) 0 else 400)
+    load(reset = true)
+  }
+
+  fun toggle(c: JSONObject, forced: Boolean) {
+    val cid = c.optLong("id")
+    if (cid <= 0 || cid in toggling) return
+    toggling = toggling + cid
+    // Optimistic toggle; rolled back if the server rejects it.
+    forcedIds = if (forced) forcedIds + cid else forcedIds - cid
+    items = items.map { if (it.optLong("id") == cid) withForcedFlag(it, forced) else it }
+    vm.launch {
+      try {
+        try {
+          if (forced) {
+            vm.api.call(
+              "POST",
+              "/admin/forced-memberships",
+              obj("conversation_id" to cid),
+            )
+          } else {
+            vm.api.call("DELETE", "/admin/forced-memberships/$cid")
           }
-        },
-        colors = signalButtonColors(),
-      ) { Text("جستجو") }
-    }
-    results.forEach { c ->
-      ListItem(
-        headlineContent = { Text(c.text("title")) },
-        supportingContent = { Text("کانال · @${c.text("slug")} · شناسه ${c.optLong("id")}") },
-        trailingContent = {
-          TextButton(
-            onClick = {
-              vm.launch {
-                vm.api.call("PUT", "/admin/forced-channel", obj("conversation_id" to c.optLong("id")))
-                vm.error = "کانال عضویت اجباری با موفقیت تعیین شد ✓"
-                results = emptyList()
-                load()
-              }
-            }
-          ) { Text("تعیین") }
-        },
-      )
-    }
-    if (current != null)
-      OutlinedButton(
-        onClick = {
-          vm.launch {
-            vm.api.call("PUT", "/admin/forced-channel", obj("conversation_id" to 0))
-            vm.error = "عضویت اجباری کانال برداشته شد ✓"
-            load()
+        } catch (e: Throwable) {
+          if (!vm.isNotFound(e)) throw e
+          if (c.text("kind") == "channel") {
+            vm.api.call(
+              "PUT",
+              "/admin/forced-channel",
+              obj("conversation_id" to if (forced) cid else 0L),
+            )
+          } else {
+            vm.api.call("PATCH", "/admin/conversations/$cid", obj("forced" to forced))
           }
         }
-      ) { Text("برداشتن عضویت اجباری") }
+        vm.error =
+          if (forced) "عضویت اجباری «${c.text("title")}» فعال شد ✓"
+          else "عضویت اجباری «${c.text("title")}» برداشته شد ✓"
+        vm.refreshLists()
+      } catch (e: Throwable) {
+        forcedIds = if (forced) forcedIds - cid else forcedIds + cid
+        items =
+          items.map { if (it.optLong("id") == cid) withForcedFlag(it, !forced) else it }
+        throw e
+      } finally {
+        toggling = toggling - cid
+      }
+    }
+  }
+
+  Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text("عضویت اجباری", style = MaterialTheme.typography.titleLarge)
+    Text(
+      "کانال یا گروهی که فعال باشد، کاربران تازه خودکار عضوش می‌شوند و هیچ‌کس نمی‌تواند از آن خارج شود. با سوییچ هر ردیف، عضویت اجباری را اعمال یا لغو کن.",
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      listOf("all" to "همه", "channel" to "کانال‌ها", "group" to "گروه‌ها").forEach { (k, label) ->
+        FilterChip(
+          selected = kind == k,
+          onClick = { kind = k },
+          label = { Text(label) },
+          colors = signalChipColors(),
+        )
+      }
+    }
+    Field(query, { query = it }, "جستجو؛ عنوان، آیدی یا شناسه")
+    val forcedCount = items.count { isForcedConversation(it) }
+    if (forcedCount > 0)
+      Text(
+        "$forcedCount مورد در این فهرست عضویت اجباری دارد 🔒",
+        color = SignalBlue,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+      )
+    val state = rememberLazyListState()
+    InfiniteScrollEffect(state, items.size) { load() }
+    if (!loading && items.isEmpty())
+      Text(
+        "کانال یا گروهی پیدا نشد.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 12.dp),
+      )
+    LazyColumn(
+      state = state,
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+      items(items, key = { it.optLong("id") }) { c ->
+        val forced = isForcedConversation(c)
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Avatar(vm, c.text("title"), c.optLong("avatar_id"), 52)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(c.text("title"), style = MaterialTheme.typography.titleMedium)
+                Badge(c.text("badge"))
+                if (forced) Text("🔒", style = MaterialTheme.typography.bodyMedium)
+              }
+              Text(
+                (if (c.text("kind") == "channel") "کانال" else "گروه") +
+                  " · @${c.text("slug")} · شناسه ${c.optLong("id")}" +
+                  if (c.optLong("member_count") > 0) " · ${compactCount(c.optLong("member_count"))} عضو" else "",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+              )
+              Text(
+                if (forced) "عضویت اجباری فعال است" else "عضویت اجباری ندارد",
+                color = if (forced) SignalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (forced) FontWeight.Bold else FontWeight.Normal,
+              )
+            }
+            Switch(
+              checked = forced,
+              onCheckedChange = { toggle(c, it) },
+              enabled = c.optLong("id") !in toggling,
+              colors = signalSwitchColors(),
+            )
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1165,11 +1404,7 @@ fun AdminReports(vm: MessengerViewModel) {
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
       ) { Text("پاکسازی همه") }
     }
-    if (loading && reports.isEmpty())
-      Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = SignalBlue)
-      }
-    else if (reports.isEmpty())
+    if (!loading && reports.isEmpty())
       Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
         Text("🎉 گزارشی وجود ندارد", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }

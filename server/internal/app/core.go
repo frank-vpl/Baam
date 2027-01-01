@@ -51,14 +51,14 @@ func env(k, v string) string {
 }
 
 type Limits struct {
-	Text          int              `json:"text"`
-	Caption       int              `json:"caption"`
-	Upload        map[string]int64 `json:"upload"`
-	RetentionDays int              `json:"retention_days"`
-	RetentionMode string           `json:"retention_mode"`
-	StoryDaily    int              `json:"story_daily"`
-	EditGroupHours   int           `json:"edit_group_hours"`
-	EditPrivateHours int           `json:"edit_private_hours"`
+	Text             int              `json:"text"`
+	Caption          int              `json:"caption"`
+	Upload           map[string]int64 `json:"upload"`
+	RetentionDays    int              `json:"retention_days"`
+	RetentionMode    string           `json:"retention_mode"`
+	StoryDaily       int              `json:"story_daily"`
+	EditGroupHours   int              `json:"edit_group_hours"`
+	EditPrivateHours int              `json:"edit_private_hours"`
 }
 
 func defaults() Limits {
@@ -209,10 +209,10 @@ func (a *App) Migrate() error {
 	if a.DB.Dialector.Name() == "mysql" {
 		migration = migration.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci")
 	}
-	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &StoryView{}, &MessageView{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}); e != nil {
+	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &StoryView{}, &MessageView{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}, &ForcedMembership{}, &ReactionNotification{}, &IdentityName{}, &ConversationBan{}); e != nil {
 		return e
 	}
-	return a.DB.Transaction(func(tx *gorm.DB) error {
+	if e := a.DB.Transaction(func(tx *gorm.DB) error {
 		if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Role{ID: 1, Name: "owner", Permissions: `{"*":true}`, Limits: "{}"}).Error; e != nil {
 			return e
 		}
@@ -231,11 +231,42 @@ func (a *App) Migrate() error {
 		if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&Setting{ID: 2, Value: `{"conversation_id":0}`}).Error; e != nil {
 			return e
 		}
+		// Backfill the chat-list activity key for conversations that
+		// predate the column (new sends maintain it transactionally).
+		if e := tx.Exec("UPDATE conversations SET last_message_id = COALESCE((SELECT MAX(messages.id) FROM messages WHERE messages.conversation_id = conversations.id), 0) WHERE last_message_id = 0").Error; e != nil {
+			return e
+		}
+		// Move the legacy single forced channel (setting 2) into the
+		// forced_memberships table, then clear the setting so a later
+		// cancel is not resurrected on the next startup.
+		if cid := forcedChannelID(tx); cid > 0 {
+			var c Conversation
+			if tx.Where("id = ? AND kind IN ?", cid, []string{"group", "channel"}).First(&c).Error == nil {
+				if e := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&ForcedMembership{ConversationID: cid}).Error; e != nil {
+					return e
+				}
+			}
+			if e := tx.Model(&Setting{}).Where("id = ?", 2).Update("value", `{"conversation_id":0}`).Error; e != nil {
+				return e
+			}
+		}
+		if e := backfillIdentityNames(tx); e != nil {
+			return e
+		}
 		if tx.Dialector.Name() == "postgres" {
 			return tx.Exec("SELECT setval(pg_get_serial_sequence('roles','id'), GREATEST((SELECT COALESCE(MAX(id),2) FROM roles),2), true)").Error
 		}
 		return nil
-	})
+	}); e != nil {
+		return e
+	}
+	// Startup cleanup of dead direct chats (both sides deleted, or
+	// orphaned with no messages). The hourly sweep repeats it. A
+	// cleanup failure must not block startup.
+	if _, e := a.cleanupDeadDirectChats(); e != nil {
+		slog.Error("dead direct chat cleanup failed", "error", e.Error())
+	}
+	return nil
 }
 func (a *App) CreateAdmin(email, username, name, password string) error {
 	email = normalizeIdentity(email)
@@ -243,7 +274,144 @@ func (a *App) CreateAdmin(email, username, name, password string) error {
 	if !validEmail(email) || !usernameRE.MatchString(username) || !validName(name, 100) || !validPassword(password) {
 		return errors.New("invalid email/username/name or password shorter than 10 characters")
 	}
-	return a.DB.Create(&User{Email: email, Username: username, Name: name, Password: hashPassword(password), RoleID: 1, AllowInvites: true}).Error
+	return a.DB.Transaction(func(tx *gorm.DB) error {
+		if identityTaken(tx, username, "user", 0) {
+			return APIError{409, "username or slug already in use"}
+		}
+		u := User{Email: email, Username: username, Name: name, Password: hashPassword(password), RoleID: 1, AllowInvites: true}
+		if e := tx.Create(&u).Error; e != nil {
+			return e
+		}
+		return claimIdentity(tx, username, "user", u.ID)
+	})
+}
+
+// identityTaken reports whether a public name is used by any account
+// username or group/channel slug (case-insensitive), excluding one
+// owner. It also sees legacy duplicates that predate reservations.
+func identityTaken(tx *gorm.DB, name, excludeKind string, excludeRef uint64) bool {
+	name = normalizeIdentity(name)
+	if name == "" {
+		return false
+	}
+	var n int64
+	q := tx.Model(&User{}).Where("LOWER(username) = ?", name)
+	if excludeKind == "user" && excludeRef > 0 {
+		q = q.Where("id <> ?", excludeRef)
+	}
+	if q.Count(&n).Error == nil && n > 0 {
+		return true
+	}
+	q = tx.Model(&Conversation{}).Where("slug IS NOT NULL AND LOWER(slug) = ?", name)
+	if excludeKind == "conversation" && excludeRef > 0 {
+		q = q.Where("id <> ?", excludeRef)
+	}
+	if q.Count(&n).Error == nil && n > 0 {
+		return true
+	}
+	q = tx.Model(&IdentityName{}).Where("name = ?", name)
+	if excludeRef > 0 {
+		q = q.Where("NOT (kind = ? AND ref_id = ?)", excludeKind, excludeRef)
+	}
+	return q.Count(&n).Error == nil && n > 0
+}
+
+// claimIdentity reserves a name in the shared namespace. Call inside
+// the transaction that creates the user/conversation; a duplicate
+// claim rolls the whole creation back.
+func claimIdentity(tx *gorm.DB, name, kind string, refID uint64) error {
+	name = normalizeIdentity(name)
+	if name == "" {
+		return nil
+	}
+	if e := tx.Create(&IdentityName{Name: name, Kind: kind, RefID: refID}).Error; e != nil {
+		if errors.Is(e, gorm.ErrDuplicatedKey) {
+			return APIError{409, "username or slug already in use"}
+		}
+		return e
+	}
+	return nil
+}
+
+// renameIdentity moves a reservation to a new name (or releases it
+// when newName is empty), rejecting names taken in any namespace.
+func renameIdentity(tx *gorm.DB, oldName, newName, kind string, refID uint64) error {
+	oldName, newName = normalizeIdentity(oldName), normalizeIdentity(newName)
+	if oldName == newName {
+		return nil
+	}
+	if newName != "" {
+		if identityTaken(tx, newName, kind, refID) {
+			return APIError{409, "username or slug already in use"}
+		}
+		if e := claimIdentity(tx, newName, kind, refID); e != nil {
+			return e
+		}
+	}
+	if oldName != "" {
+		return tx.Delete(&IdentityName{}, "name = ? AND kind = ? AND ref_id = ?", oldName, kind, refID).Error
+	}
+	return nil
+}
+
+// backfillIdentityNames reserves existing usernames/slugs the first
+// time the reservation table is seen empty. Pre-existing duplicates
+// across namespaces are left untouched (both entities keep working);
+// the first claim wins, the collision is logged, and identityTaken
+// blocks any new use of the name.
+func backfillIdentityNames(tx *gorm.DB) error {
+	var existing int64
+	if e := tx.Model(&IdentityName{}).Count(&existing).Error; e != nil {
+		return e
+	}
+	if existing > 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	duplicates := 0
+	claim := func(name, kind string, refID uint64) error {
+		name = normalizeIdentity(name)
+		if name == "" {
+			return nil
+		}
+		if seen[name] {
+			duplicates++
+			return nil
+		}
+		seen[name] = true
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&IdentityName{Name: name, Kind: kind, RefID: refID}).Error
+	}
+	var users []struct {
+		ID       uint64
+		Username string
+	}
+	if e := tx.Model(&User{}).Select("id, username").Order("id ASC").Scan(&users).Error; e != nil {
+		return e
+	}
+	for _, u := range users {
+		if e := claim(u.Username, "user", u.ID); e != nil {
+			return e
+		}
+	}
+	var convs []struct {
+		ID   uint64
+		Slug *string
+	}
+	if e := tx.Model(&Conversation{}).Select("id, slug").Where("slug IS NOT NULL").Order("id ASC").Scan(&convs).Error; e != nil {
+		return e
+	}
+	for _, c := range convs {
+		if c.Slug != nil {
+			if e := claim(*c.Slug, "conversation", c.ID); e != nil {
+				return e
+			}
+		}
+	}
+	if duplicates > 0 {
+		slog.Warn("duplicate public names across users/groups/channels kept as-is; new uses are blocked", "duplicates", duplicates)
+	}
+	return nil
 }
 func (a *App) seal(s string) string {
 	n := make([]byte, a.cipher.NonceSize())
@@ -415,10 +583,28 @@ func (a *App) authenticate(r *http.Request) User {
 	a.touchPresence(u.ID)
 	return u
 }
+// bannedConversationIDs selects the group/channel ids uid is banned
+// from, for NOT IN filters that hide them (explore, search, chat
+// list, invitations, notifications).
+func bannedConversationIDs(db *gorm.DB, uid uint64) *gorm.DB {
+	return db.Model(&ConversationBan{}).Select("conversation_id").Where("user_id = ?", uid)
+}
+
+// conversationBanned reports whether uid is on cid's ban list.
+func (a *App) conversationBanned(cid, uid uint64) bool {
+	var n int64
+	check(a.DB.Model(&ConversationBan{}).Where("conversation_id = ? AND user_id = ?", cid, uid).Count(&n).Error)
+	return n > 0
+}
+
 func (a *App) member(u User, cid uint64) (Conversation, Member) {
 	var c Conversation
 	var m Member
-	if a.DB.First(&c, cid).Error != nil || a.DB.Where("conversation_id = ? AND user_id = ?", cid, u.ID).First(&m).Error != nil {
+	// A banned user is treated as a non-member even if a member row
+	// somehow survives (race or manual edit): details, history and
+	// sending all hide behind the same 404 as a missing conversation.
+	if a.DB.First(&c, cid).Error != nil || a.DB.Where("conversation_id = ? AND user_id = ? AND NOT EXISTS (?)", cid, u.ID,
+		a.DB.Model(&ConversationBan{}).Select("1").Where("conversation_bans.conversation_id = ? AND conversation_bans.user_id = ?", cid, u.ID)).First(&m).Error != nil {
 		fail(404, "conversation not found")
 	}
 	return c, m

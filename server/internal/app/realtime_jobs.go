@@ -63,7 +63,8 @@ func (h *Hub) Close() {
 }
 func (a *App) broadcast(cid uint64, kind string, data map[string]any) {
 	var ids []uint64
-	check(a.DB.Model(&Member{}).Where("conversation_id = ?", cid).Pluck("user_id", &ids).Error)
+	check(a.DB.Model(&Member{}).Where("conversation_id = ? AND NOT EXISTS (?)", cid,
+		a.DB.Model(&ConversationBan{}).Select("1").Where("conversation_bans.conversation_id = members.conversation_id AND conversation_bans.user_id = members.user_id")).Pluck("user_id", &ids).Error)
 	data["type"] = kind
 	for _, uid := range ids {
 		a.Hub.Emit(uid, data)
@@ -148,14 +149,15 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User) {
 			continue
 		}
 		var member Member
-		if a.DB.Where("conversation_id = ? AND user_id = ?", event.ConversationID, u.ID).First(&member).Error == nil {
+		if a.DB.Where("conversation_id = ? AND user_id = ? AND NOT EXISTS (?)", event.ConversationID, u.ID,
+			a.DB.Model(&ConversationBan{}).Select("1").Where("conversation_bans.conversation_id = ? AND conversation_bans.user_id = ?", event.ConversationID, u.ID)).First(&member).Error == nil {
 			a.broadcast(event.ConversationID, "typing", map[string]any{"conversation_id": event.ConversationID, "user_id": u.ID})
 		}
 	}
 }
 func (a *App) notifications(w http.ResponseWriter, r *http.Request, u User) {
 	var ns []Notification
-	q := a.DB.Where("user_id = ?", u.ID).Order("id ASC").Limit(limit(r))
+	q := a.DB.Where("user_id = ? AND conversation_id NOT IN (?)", u.ID, bannedConversationIDs(a.DB, u.ID)).Order("id ASC").Limit(limit(r))
 	if v := cursor(r, "after"); v > 0 {
 		q = q.Where("id > ?", v)
 	}
@@ -204,13 +206,23 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 	a.retentionMu.Lock()
 	defer a.retentionMu.Unlock()
 	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	// Cleanup-exempt conversations (e.g. the announcement channel)
+	// keep their messages and files through every retention run.
+	exemptConversations := func(db *gorm.DB) *gorm.DB {
+		return db.Model(&Conversation{}).Select("id").Where("cleanup_exempt = ?", true)
+	}
+	exemptMedia := func(db *gorm.DB) *gorm.DB {
+		return db.Table("attachments").Select("attachments.media_id").
+			Joins("JOIN messages ON messages.id = attachments.message_id").
+			Joins("JOIN conversations ON conversations.id = messages.conversation_id AND conversations.cleanup_exempt = ?", true)
+	}
 	if mode == "messages" || mode == "both" {
-		if e := a.DB.Model(&Message{}).Where("created_at < ?", cutoff).Count(&result.Messages).Error; e != nil {
+		if e := a.DB.Model(&Message{}).Where("created_at < ? AND conversation_id NOT IN (?)", cutoff, exemptConversations(a.DB)).Count(&result.Messages).Error; e != nil {
 			return result, e
 		}
 	}
 	if mode == "files" || mode == "both" {
-		q := a.DB.Model(&Media{}).Where("purpose = ? AND created_at < ? AND removed = ? AND id NOT IN (?)", "attachment", cutoff, false, a.DB.Model(&Attachment{}).Select("media_id").Where("message_id IN (?)", a.DB.Model(&Message{}).Select("id").Where("created_at >= ?", cutoff)))
+		q := a.DB.Model(&Media{}).Where("purpose = ? AND created_at < ? AND removed = ? AND id NOT IN (?) AND id NOT IN (?)", "attachment", cutoff, false, a.DB.Model(&Attachment{}).Select("media_id").Where("message_id IN (?)", a.DB.Model(&Message{}).Select("id").Where("created_at >= ?", cutoff)), exemptMedia(a.DB))
 		if e := q.Count(&result.Files).Error; e != nil {
 			return result, e
 		}
@@ -221,7 +233,7 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 	if mode == "messages" || mode == "both" {
 		for {
 			var xs []Message
-			if e := a.DB.Where("created_at < ?", cutoff).Order("id ASC").Limit(100).Find(&xs).Error; e != nil {
+			if e := a.DB.Where("created_at < ? AND conversation_id NOT IN (?)", cutoff, exemptConversations(a.DB)).Order("id ASC").Limit(100).Find(&xs).Error; e != nil {
 				return result, e
 			}
 			if len(xs) == 0 {
@@ -268,6 +280,16 @@ func (a *App) Prune(days int, mode string, dry bool) (PruneResult, error) {
 					if recent > 0 {
 						return nil
 					}
+					var exempt int64
+					if e := tx.Table("attachments").
+						Joins("JOIN messages ON messages.id = attachments.message_id").
+						Joins("JOIN conversations ON conversations.id = messages.conversation_id AND conversations.cleanup_exempt = ?", true).
+						Where("attachments.media_id = ?", m.ID).Count(&exempt).Error; e != nil {
+						return e
+					}
+					if exempt > 0 {
+						return nil
+					}
 					return tx.Model(&current).Updates(map[string]any{"removed": true, "retained": false}).Error
 				}); e != nil {
 					return result, e
@@ -293,6 +315,11 @@ func (a *App) retention(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, result)
 }
 func (a *App) sweep() error {
+	// Dead direct chats: both sides deleted with nothing visible
+	// remaining, or orphaned and empty.
+	if _, e := a.cleanupDeadDirectChats(); e != nil {
+		return e
+	}
 	now := time.Now()
 	if e := a.DB.Delete(&Session{}, "expires_at < ?", now).Error; e != nil {
 		return e
@@ -304,6 +331,9 @@ func (a *App) sweep() error {
 		return e
 	}
 	if e := a.DB.Delete(&Notification{}, "created_at < ?", now.Add(-7*24*time.Hour)).Error; e != nil {
+		return e
+	}
+	if e := a.DB.Delete(&ReactionNotification{}, "seen = ? AND updated_at < ?", true, now.Add(-30*24*time.Hour)).Error; e != nil {
 		return e
 	}
 	if e := a.DB.Delete(&Audit{}, "created_at < ?", now.Add(-90*24*time.Hour)).Error; e != nil {

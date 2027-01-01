@@ -12,6 +12,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
@@ -270,6 +272,7 @@ fun StoryViewer(
   var viewersEnd by remember { mutableStateOf(false) }
   var viewersError by remember { mutableStateOf("") }
   var viewersRetry by remember { mutableIntStateOf(0) }
+  var viewerProfile by remember { mutableStateOf<JSONObject?>(null) }
   val stories = groups.getOrNull(authorIdx).orEmpty()
   val story = stories.getOrNull(storyIdx) ?: return
   val media = story.optJSONObject("media")
@@ -294,6 +297,7 @@ fun StoryViewer(
     viewers = emptyList()
     viewersEnd = false
     viewersError = ""
+    viewerProfile = null
     if (story.optLong("user_id") != vm.userId)
       runCatching { vm.api.call("POST", "/stories/${story.optLong("id")}/view") }
   }
@@ -411,63 +415,106 @@ fun StoryViewer(
           }
         }
       }
-      if (showViewers && story.optLong("user_id") == vm.userId)
+      if (showViewers && story.optLong("user_id") == vm.userId) {
+        val viewersListState = rememberLazyListState()
+        val viewersScope = rememberCoroutineScope()
+        fun loadViewers() {
+          if (viewersLoading || viewersEnd) return
+          viewersLoading = true
+          viewersError = ""
+          viewersScope.launch {
+            try {
+              val after = viewers.lastOrNull()?.let { profileUserOf(it).optLong("id") } ?: 0
+              val cursor = if (after > 0) "after=$after&" else ""
+              val more =
+                vm.api.list("/stories/${story.optLong("id")}/viewers?${cursor}limit=50")
+              val merged =
+                (viewers + more).distinctBy { profileUserOf(it).optLong("id") }
+              if (more.size < 50 || merged.size == viewers.size) viewersEnd = true
+              viewers = merged
+            } catch (e: Throwable) {
+              viewersError = e.message ?: "بارگذاری بینندگان ناموفق بود"
+            } finally {
+              viewersLoading = false
+            }
+          }
+        }
+        LaunchedEffect(showViewers, viewersRetry) { loadViewers() }
+        InfiniteScrollEffect(viewersListState, viewers.size + 1) { if (viewersError.isEmpty()) loadViewers() }
         AlertDialog(
           onDismissRequest = { showViewers = false; paused = false },
           shape = RoundedCornerShape(28.dp),
           title = { Text("بینندگان استوری") },
           text = {
-            Column(
-              Modifier.verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
+            LazyColumn(
+              state = viewersListState,
+              modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              if (viewersError.isNotEmpty()) {
-                Text(viewersError, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { viewersError = ""; viewersRetry++ }) { Text("تلاش دوباره") }
-              } else if (viewers.isEmpty() && !viewersLoading && viewersEnd)
-                Text("هنوز کسی این استوری را ندیده است.")
-              viewers.forEach { viewer ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Avatar(vm, viewer.text("name"), viewer.optLong("avatar_id"), 40)
+              if (viewers.isEmpty() && !viewersLoading && viewersEnd && viewersError.isEmpty())
+                item { Text("هنوز کسی این استوری را ندیده است.") }
+              itemsIndexed(viewers, key = { i, e -> profileUserOf(e).optLong("id").takeIf { it > 0 } ?: (-i - 1L) }) { _, viewer ->
+                val user = profileUserOf(viewer)
+                Row(
+                  Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { viewerProfile = user }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Avatar(
+                    vm,
+                    user.text("name").ifBlank { user.text("username") },
+                    user.optLong("avatar_id"),
+                    44,
+                  )
                   Spacer(Modifier.width(12.dp))
-                  Column {
-                    Text(
-                      viewer.text("name").ifBlank { viewer.text("username") },
-                      style = MaterialTheme.typography.titleSmall,
-                    )
+                  Column(Modifier.weight(1f)) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        user.text("name").ifBlank { user.text("username") },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                      )
+                      Badge(user.text("badge"))
+                    }
                     UsernameText(
-                      viewer.text("username"),
+                      user.text("username"),
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
                 }
               }
-              if (viewersLoading) Text("در حال بارگذاری…", style = MaterialTheme.typography.bodySmall)
-              LaunchedEffect(viewers.size, showViewers, viewersRetry) {
-                if (showViewers && !viewersLoading && !viewersEnd) {
-                  viewersLoading = true
-                  vm.launch {
-                    try {
-                      val after = viewers.lastOrNull()?.optLong("id") ?: 0
-                      val cursor = if (after > 0) "after=$after&" else ""
-                      val more =
-                        vm.api.list("/stories/${story.optLong("id")}/viewers?${cursor}limit=50")
-                      viewers = (viewers + more).distinctBy { it.optLong("id") }
-                      if (more.size < 50) viewersEnd = true
-                    } catch (e: Throwable) {
-                      viewersError = e.message ?: "بارگذاری بینندگان ناموفق بود"
-                    } finally {
-                      viewersLoading = false
-                    }
+              if (viewersLoading)
+                item {
+                  Row(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    CircularProgressIndicator(Modifier.size(26.dp), color = SignalBlue)
                   }
                 }
-              }
+              if (viewersError.isNotEmpty())
+                item {
+                  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(viewersError, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { viewersRetry++ }) { Text("تلاش دوباره") }
+                  }
+                }
             }
           },
           confirmButton = {
             TextButton(onClick = { showViewers = false; paused = false }) { Text("بستن") }
           },
         )
+        // Tap a viewer -> their profile, over the still-open viewers list.
+        viewerProfile?.let { user ->
+          UserProfileDialog(vm, user) { viewerProfile = null }
+        }
+      }
       if (kind != "text" && story.text("caption").isNotBlank())
         Surface(
           color = Color.Black.copy(alpha = 0.55f),
@@ -546,6 +593,9 @@ fun StoryVideo(
 fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   val c = vm.selected ?: return
   val cid = c.optLong("id")
+  // Pending direct chat: exists only locally until the first message.
+  val pending = c.optBoolean("pending_direct") || cid <= 0
+  val forced = isForcedConversation(c)
   val kind = c.text("kind")
   val direct = kind == "direct"
   val isOwner = vm.userId > 0 && c.optLong("owner_id") == vm.userId
@@ -564,8 +614,10 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var membersEnd by remember { mutableStateOf(false) }
   var membersLoading by remember { mutableStateOf(false) }
   var selectedMember by remember { mutableStateOf<JSONObject?>(null) }
+  var showBans by remember(cid) { mutableStateOf(false) }
   var identity by remember { mutableStateOf("") }
-  var deleteConfirm by remember { mutableStateOf(false) }
+  var deleteConfirm by remember(cid) { mutableStateOf(false) }
+  var deleteConfirmFinal by remember(cid) { mutableStateOf(false) }
   var leaveConfirm by remember { mutableStateOf(false) }
   var clearConfirm by remember { mutableStateOf(false) }
   var deleteSelfConfirm by remember { mutableStateOf(false) }
@@ -586,6 +638,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
     }
   LaunchedEffect(cid) {
+    if (pending) return@LaunchedEffect
     vm.launch {
       members = vm.api.list("/conversations/$cid/members")
       val mine = vm.api.json("GET", "/conversations/$cid")
@@ -605,6 +658,22 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   val peer =
     members.firstOrNull { (it.optJSONObject("user")?.optLong("id") ?: 0) != vm.userId }
       ?.optJSONObject("user")
+      ?: if (pending)
+        obj(
+          "id" to c.optLong("peer_id"),
+          "name" to c.text("pending_peer_name").ifBlank { c.text("title") },
+          "username" to c.text("pending_peer_username"),
+          "bio" to c.text("pending_peer_bio"),
+          "badge" to c.text("pending_peer_badge"),
+          "avatar_id" to c.optLong("pending_peer_avatar_id"),
+          "online" to c.optBoolean("pending_peer_online"),
+          "last_seen_at" to c.text("pending_peer_last_seen_at"),
+        )
+      else null
+  if (showBans && !direct) {
+    ConversationBanListScreen(vm, c) { showBans = false }
+    return
+  }
   Column(Modifier.fillMaxSize()) {
     Header(if (direct) "اطلاعات کاربر" else "اطلاعات گفتگو", onBack)
     val infoState = rememberLazyListState()
@@ -763,17 +832,21 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       }
       if (!direct && allowed("edit_info")) {
         item {
+          val slugAvailability =
+            rememberAvailability(vm, "conversation", slug, current = c.text("slug"))
           Field(title, { title = it }, "عنوان")
           Spacer(Modifier.height(10.dp))
           Field(convBio, { if (it.length <= 500) convBio = it }, "بیو")
           Spacer(Modifier.height(10.dp))
-          Field(slug, { slug = it }, "آیدی عمومی", error = rememberAvailability(vm, "conversation", slug, current = c.text("slug")))
+          Field(slug, { slug = it }, "آیدی عمومی", error = slugAvailability.error)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(public, { public = it }, colors = signalSwitchColors())
             Text("عمومی و قابل‌جستجو")
           }
           Button(
             onClick = {
+              if (slugAvailability.error != null || slugAvailability.checking)
+                return@Button
               vm.launch {
                 vm.selected =
                   vm.api.json(
@@ -789,6 +862,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 vm.error = "اطلاعات با موفقیت ذخیره شد ✓"
               }
             },
+            enabled = slugAvailability.error == null && !slugAvailability.checking,
             shape = RoundedCornerShape(22.dp),
             colors = signalButtonColors(),
           ) {
@@ -868,7 +942,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           }
         }
       }
-      item {
+      if (!pending) item {
         Surface(
           shape = RoundedCornerShape(24.dp),
           color = MaterialTheme.colorScheme.surfaceVariant,
@@ -908,17 +982,19 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
             ) {
               Text(if (blocked) "رفع مسدودی کاربر" else "مسدود کردن کاربر")
             }
-            OutlinedButton(
-              onClick = { clearConfirm = true },
-              modifier = Modifier.fillMaxWidth().height(52.dp),
-              shape = RoundedCornerShape(26.dp),
-            ) { Text("پاک کردن تاریخچه برای من") }
-            OutlinedButton(
-              onClick = { deleteSelfConfirm = true },
-              modifier = Modifier.fillMaxWidth().height(52.dp),
-              shape = RoundedCornerShape(26.dp),
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("حذف گفتگو برای من") }
+            if (!pending) {
+              OutlinedButton(
+                onClick = { clearConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+              ) { Text("پاک کردن تاریخچه برای من") }
+              OutlinedButton(
+                onClick = { deleteSelfConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              ) { Text("حذف گفتگو برای من") }
+            }
             OutlinedButton(
               onClick = { reportConfirm = true },
               modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -928,6 +1004,17 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               Spacer(Modifier.width(8.dp))
               Text("گزارش کاربر")
             }
+          }
+        }
+      }
+      if (!direct && (allowed("remove_members") || allowed("manage_admins"))) {
+        item {
+          OutlinedButton(
+            onClick = { showBans = true },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+          ) {
+            Text("اعضای حذف‌شده و مسدود")
           }
         }
       }
@@ -975,7 +1062,28 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(26.dp),
               ) { Text("حذف گفتگو برای من") }
-            if (!direct && !isOwner)
+            if (!direct && forced) {
+              Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = SignalBlue.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  "🔒 عضویت در این ${if (kind == "channel") "کانال" else "گروه"} اجباری است و امکان خروج از آن نیست.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = SignalBlue,
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+              }
+              OutlinedButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+              ) {
+                Text("خروج از گفتگو ممکن نیست")
+              }
+            } else if (!direct && !isOwner)
               OutlinedButton(
                 onClick = { leaveConfirm = true },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -983,8 +1091,10 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               ) {
                 Text("خروج از گفتگو")
               }
-            if (isOwner)
-              TextButton(onClick = { deleteConfirm = true }) { Text("حذف گروه یا کانال") }
+            if (!direct && isOwner)
+              TextButton(onClick = { deleteConfirm = true }) {
+                Text("حذف ${if (kind == "channel") "کانال" else "گروه"}")
+              }
           }
         }
       }
@@ -1046,18 +1156,42 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         vm.error = "گزارش با موفقیت ارسال شد ✓"
       }
     }
+  // Deleting a group/channel is destructive for every member, so the
+  // manager/owner must confirm twice, in two sequential dialogs.
+  val deleteKindLabel = if (kind == "channel") "کانال" else "گروه"
   if (deleteConfirm)
     ConfirmDialog(
-      title = "حذف کامل گفتگو؟",
-      text = "پیام‌ها و عضویت‌ها حذف می‌شوند. این کار قابل بازگشت نیست.",
-      confirmLabel = "حذف کامل",
+      title = "حذف $deleteKindLabel؟",
+      text =
+        "«${c.text("title")}» برای همهٔ اعضا حذف می‌شود و همهٔ پیام‌ها و " +
+          "فایل‌های این $deleteKindLabel برای همیشه پاک می‌شوند. " +
+          "این کار قابل بازگشت نیست. ادامه می‌دهی؟",
+      confirmLabel = "ادامهٔ حذف",
       onDismiss = { deleteConfirm = false },
     ) {
+      deleteConfirm = false
+      deleteConfirmFinal = true
+    }
+  if (deleteConfirmFinal)
+    ConfirmDialog(
+      title = "تأیید نهایی حذف $deleteKindLabel",
+      text =
+        "مطمئنی؟ با حذف «${c.text("title")}»، همهٔ پیام‌ها، عکس‌ها، " +
+          "ویدیوها و فایل‌های این $deleteKindLabel برای همیشه حذف می‌شوند " +
+          "و هیچ راهی برای برگرداندنشان نیست.",
+      confirmLabel = "بله، برای همیشه حذف کن",
+      onDismiss = { deleteConfirmFinal = false },
+    ) {
+      deleteConfirmFinal = false
       vm.launch {
-        vm.api.call("DELETE", "/conversations/$cid")
-        vm.error = "گفتگو حذف شد ✓"
-        vm.selected = null
-        vm.refreshLists()
+        try {
+          vm.api.call("DELETE", "/conversations/$cid")
+        } catch (e: Throwable) {
+          if (!vm.isNotFound(e)) throw e
+        }
+        vm.error = "$deleteKindLabel حذف شد ✓"
+        vm.removeChatLocally(c)
+        runCatching { vm.refreshLists() }
       }
     }
   if (clearConfirm)
@@ -1082,10 +1216,14 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       onDismiss = { leaveConfirm = false },
     ) {
       vm.launch {
-        vm.api.call("DELETE", "/conversations/$cid/members/${vm.userId}")
+        try {
+          vm.api.call("DELETE", "/conversations/$cid/members/${vm.userId}")
+        } catch (e: Throwable) {
+          if (!vm.isNotFound(e)) throw e
+        }
         vm.error = "از گفتگو خارج شدی ✓"
-        vm.selected = null
-        vm.refreshLists()
+        vm.removeChatLocally(c)
+        runCatching { vm.refreshLists() }
       }
     }
   if (deletePhotoConfirm)
@@ -1203,9 +1341,11 @@ fun MemberDialog(
   when (confirm) {
     "remove" ->
       ConfirmDialog(
-        title = "حذف عضو؟",
-        text = "«${user.text("name")}» از این گفتگو حذف می‌شود.",
-        confirmLabel = "حذف عضو",
+        title = "حذف و مسدود کردن عضو؟",
+        text =
+          "«${user.text("name")}» از این گفتگو حذف و مسدود می‌شود و تا وقتی رفع مسدودی نشود، " +
+            "نمی‌تواند دوباره عضو شود یا پیام بفرستد. رفع مسدودی از فهرست «اعضای حذف‌شده و مسدود» ممکن است.",
+        confirmLabel = "حذف و مسدود کردن",
         onDismiss = { confirm = null },
       ) {
         vm.launch {
@@ -1213,6 +1353,7 @@ fun MemberDialog(
             "DELETE",
             "/conversations/${c.optLong("id")}/members/${user.optLong("id")}",
           )
+          vm.error = "عضو حذف و مسدود شد ✓"
           onChanged()
         }
       }
@@ -1269,5 +1410,224 @@ fun MemberDialog(
           onChanged()
         }
       }
+  }
+}
+
+/**
+ * Removed-member (ban) list for a group/channel.
+ *
+ * Server contract used by this screen:
+ *   GET    /conversations/{id}/bans?limit=30[&before={lastBanId}]
+ *          -> [{"ban": {...}, "user": {...}}, ...], newest first.
+ *             Flat rows ({"id"/"user_id": ..., "user": {...}}) are also
+ *             accepted so a shape tweak on the server cannot blank the page.
+ *   DELETE /conversations/{id}/bans/{userId}  -> unban.
+ * Removing a member (DELETE .../members/{userId}) is what creates a ban;
+ * a banned user cannot re-join or post until unbanned here.
+ */
+private fun banEntryUser(entry: JSONObject): JSONObject =
+  entry.optJSONObject("user") ?: entry.optJSONObject("banned_user") ?: entry
+
+private fun banEntryUserId(entry: JSONObject): Long {
+  val user = banEntryUser(entry)
+  return listOf(
+    user.optLong("id"),
+    entry.optLong("user_id"),
+    entry.optLong("banned_user_id"),
+    entry.optJSONObject("ban")?.optLong("user_id") ?: 0,
+  ).firstOrNull { it > 0 } ?: 0
+}
+
+private fun banEntryCursor(entry: JSONObject): Long {
+  val ban = entry.optJSONObject("ban")
+  return listOf(
+    ban?.optLong("id") ?: 0,
+    // A flat row's own id is the ban id only when it also carries user_id;
+    // otherwise the row itself is the user and its id is the user id.
+    if (entry.has("user_id") || entry.has("banned_user_id")) entry.optLong("id") else 0,
+    banEntryUserId(entry),
+  ).firstOrNull { it > 0 } ?: 0
+}
+
+@Composable
+fun ConversationBanListScreen(vm: MessengerViewModel, c: JSONObject, onBack: () -> Unit) {
+  val cid = c.optLong("id")
+  val kindLabel = if (c.text("kind") == "channel") "کانال" else "گروه"
+  val pageSize = 30
+  var bans by remember(cid) { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var loading by remember(cid) { mutableStateOf(false) }
+  var loaded by remember(cid) { mutableStateOf(false) }
+  var end by remember(cid) { mutableStateOf(false) }
+  var loadError by remember(cid) { mutableStateOf("") }
+  var unbanTarget by remember(cid) { mutableStateOf<JSONObject?>(null) }
+  var unbanningId by remember(cid) { mutableStateOf(0L) }
+
+  fun loadMore() {
+    if (loading || end) return
+    loading = true
+    loadError = ""
+    vm.launch {
+      try {
+        val cursor = bans.lastOrNull()?.let { banEntryCursor(it) } ?: 0
+        val path =
+          "/conversations/$cid/bans?limit=$pageSize" +
+            if (cursor > 0) "&before=$cursor" else ""
+        val next = vm.api.list(path)
+        bans =
+          (bans + next).distinctBy { entry ->
+            banEntryUserId(entry).takeIf { it > 0 } ?: entry.hashCode().toLong()
+          }
+        if (next.size < pageSize) end = true
+        loaded = true
+      } catch (e: Throwable) {
+        loadError = e.message ?: "بارگذاری فهرست اعضای حذف‌شده انجام نشد"
+      } finally {
+        loading = false
+      }
+    }
+  }
+
+  LaunchedEffect(cid) { loadMore() }
+  val listState = rememberLazyListState()
+  InfiniteScrollEffect(listState, bans.size + 2) { loadMore() }
+
+  Column(Modifier.fillMaxSize()) {
+    Header("اعضای حذف‌شده و مسدود", onBack, subtitle = c.text("title"))
+    LazyColumn(
+      state = listState,
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      item {
+        Text(
+          "این کاربران از این $kindLabel حذف و مسدود شده‌اند و تا وقتی رفع مسدودی نشوند، " +
+            "نمی‌توانند دوباره عضو شوند یا پیام بفرستند.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (loaded && bans.isEmpty() && loadError.isBlank()) {
+        item {
+          Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              "هیچ کاربر حذف‌شده یا مسدودی در این $kindLabel نیست.",
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+            )
+          }
+        }
+      }
+      items(
+        bans,
+        key = { entry -> banEntryUserId(entry).takeIf { it > 0 } ?: entry.hashCode().toLong() },
+      ) { entry ->
+        val user = banEntryUser(entry)
+        val userId = banEntryUserId(entry)
+        val name = user.text("name").ifBlank { "کاربر حذف‌شده" }
+        val bannedAt =
+          entry.optJSONObject("ban")?.text("created_at").orEmpty()
+            .ifBlank { entry.text("banned_at") }
+            .ifBlank { entry.text("created_at") }
+        val reason =
+          entry.optJSONObject("ban")?.text("reason").orEmpty().ifBlank { entry.text("reason") }
+        ListItem(
+          headlineContent = {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(name)
+              Badge(user.text("badge"))
+            }
+          },
+          supportingContent = {
+            Column {
+              UsernameText(
+                user.text("username"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (bannedAt.isNotBlank())
+                Text(
+                  "حذف‌شده در ${bannedAt.take(10)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              if (reason.isNotBlank())
+                Text(
+                  reason,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+          },
+          leadingContent = { Avatar(vm, name, user.optLong("avatar_id")) },
+          trailingContent = {
+            TextButton(
+              onClick = { unbanTarget = entry },
+              enabled = userId > 0 && unbanningId == 0L,
+            ) {
+              Text(if (unbanningId == userId) "در حال رفع مسدودی…" else "رفع مسدودی")
+            }
+          },
+        )
+      }
+      if (loading) {
+        item {
+          Row(
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            CircularProgressIndicator(Modifier.size(28.dp))
+          }
+        }
+      }
+      if (loadError.isNotBlank()) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(loadError, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(
+              onClick = { loadMore() },
+              modifier = Modifier.fillMaxWidth().height(48.dp),
+              shape = RoundedCornerShape(24.dp),
+            ) {
+              Text("تلاش دوباره")
+            }
+          }
+        }
+      }
+    }
+  }
+
+  unbanTarget?.let { entry ->
+    val user = banEntryUser(entry)
+    val userId = banEntryUserId(entry)
+    val name = user.text("name").ifBlank { "این کاربر" }
+    ConfirmDialog(
+      title = "رفع مسدودی؟",
+      text =
+        "مسدودی «$name» در این $kindLabel برداشته می‌شود و دوباره می‌تواند عضو شود و پیام بفرستد. " +
+          "با رفع مسدودی، خودکار به $kindLabel برنمی‌گردد.",
+      confirmLabel = "رفع مسدودی",
+      danger = false,
+      onDismiss = { unbanTarget = null },
+    ) {
+      unbanTarget = null
+      unbanningId = userId
+      vm.launch {
+        try {
+          vm.api.call("DELETE", "/conversations/$cid/bans/$userId")
+          bans = bans.filter { banEntryUserId(it) != userId }
+          vm.error = "مسدودی «$name» برداشته شد ✓"
+        } catch (e: Throwable) {
+          vm.error = e.message ?: "رفع مسدودی انجام نشد"
+        } finally {
+          unbanningId = 0
+        }
+      }
+    }
   }
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,67 +33,208 @@ func (a *App) messageFor(u User, mid uint64) Message {
 	return m
 }
 func (a *App) messageView(m Message, u User) map[string]any {
-	view := map[string]any{"id": m.ID, "conversation_id": m.ConversationID, "sender_id": m.SenderID, "client_id": m.ClientID, "kind": m.Kind, "reply_id": m.ReplyID, "forward_id": m.ForwardID, "deleted": m.Deleted, "edited": m.Edited, "created_at": m.CreatedAt, "body": "", "caption": "", "media": []Media{}}
-	var sender User
-	if a.DB.First(&sender, m.SenderID).Error == nil {
-		view["sender"] = publicUser(sender)
+	return a.messageViews([]Message{m}, u)[0]
+}
+
+type reactionCount struct {
+	MessageID uint64 `json:"-"`
+	Emoji     string `json:"emoji"`
+	Count     int64  `json:"count"`
+	Mine      bool   `json:"mine"`
+}
+
+// messageViews renders message views with batched queries (senders,
+// readers, view counts, media, reactions, polls) instead of several
+// queries per message. Output shape matches the old per-message view.
+func (a *App) messageViews(ms []Message, u User) []map[string]any {
+	views := make([]map[string]any, len(ms))
+	if len(ms) == 0 {
+		return views
 	}
-	// Seen receipts: members (other than the sender) whose read cursor
-	// has reached this message.
-	var readers []User
-	check(a.DB.Where("id IN (?)", a.DB.Model(&Member{}).Select("user_id").Where("conversation_id = ? AND user_id <> ? AND read_id >= ?", m.ConversationID, m.SenderID, m.ID)).Order("id ASC").Find(&readers).Error)
-	seenBy := []any{}
-	for _, reader := range readers {
-		seenBy = append(seenBy, publicUser(reader))
-	}
-	var viewCount int64
-	check(a.DB.Model(&MessageView{}).Where("message_id = ?", m.ID).Count(&viewCount).Error)
-	view["views"] = viewCount
-	view["seen_count"] = len(seenBy)
-	if len(seenBy) > 50 {
-		seenBy = seenBy[:50]
-	}
-	view["seen_by"] = seenBy
-	if m.Deleted {
-		return view
-	}
-	view["body"] = a.unseal(m.Body)
-	view["caption"] = a.unseal(m.Caption)
-	var media []Media
-	check(a.DB.Where("id IN (?)", a.DB.Model(&Attachment{}).Select("media_id").Where("message_id = ?", m.ID)).Order("id ASC").Find(&media).Error)
-	view["media"] = media
-	var reactions []struct {
-		Emoji string `json:"emoji"`
-		Count int64  `json:"count"`
-		Mine  bool   `json:"mine"`
-	}
-	check(a.DB.Model(&Reaction{}).Select("emoji, count(*) as count, max(case when user_id = ? then 1 else 0 end) = 1 as mine", u.ID).Where("message_id = ?", m.ID).Group("emoji").Scan(&reactions).Error)
-	view["reactions"] = reactions
-	if m.Kind == "poll" {
-		var p Poll
-		if a.DB.First(&p, "message_id = ?", m.ID).Error == nil {
-			var options []string
-			check(json.Unmarshal([]byte(a.unseal(p.Options)), &options))
-			counts := make([]int64, len(options))
-			var vs []struct {
-				Choice int
-				Total  int64
-			}
-			check(a.DB.Model(&Vote{}).Select("choice, count(*) as total").Where("message_id = ?", m.ID).Group("choice").Scan(&vs).Error)
-			for _, v := range vs {
-				if v.Choice >= 0 && v.Choice < len(counts) {
-					counts[v.Choice] = v.Total
-				}
-			}
-			var vote Vote
-			choice := -1
-			if a.DB.Where("message_id = ? AND user_id = ?", m.ID, u.ID).First(&vote).Error == nil {
-				choice = vote.Choice
-			}
-			view["poll"] = map[string]any{"question": a.unseal(p.Question), "options": options, "counts": counts, "choice": choice, "closed": p.Closed}
+	ids := make([]uint64, 0, len(ms))
+	senderIDs := []uint64{}
+	seenSender := map[uint64]bool{}
+	for _, m := range ms {
+		ids = append(ids, m.ID)
+		if !seenSender[m.SenderID] {
+			seenSender[m.SenderID] = true
+			senderIDs = append(senderIDs, m.SenderID)
 		}
 	}
-	return view
+	senders := map[uint64]User{}
+	var senderRows []User
+	check(a.DB.Where("id IN ?", senderIDs).Find(&senderRows).Error)
+	for _, s := range senderRows {
+		senders[s.ID] = s
+	}
+	// Seen receipts: members (other than the sender) whose read cursor
+	// has reached each message, in one query for the whole page.
+	readersOf := map[uint64][]uint64{} // message id -> reader user ids
+	{
+		parts := make([]string, 0, len(ms))
+		args := make([]any, 0, len(ms)*3)
+		for _, m := range ms {
+			parts = append(parts, "(conversation_id = ? AND read_id >= ? AND user_id <> ?)")
+			args = append(args, m.ConversationID, m.ID, m.SenderID)
+		}
+		var rows []struct {
+			ConversationID uint64
+			UserID         uint64
+			ReadID         uint64
+		}
+		check(a.DB.Model(&Member{}).Select("conversation_id, user_id, read_id").
+			Where(strings.Join(parts, " OR "), args...).
+			Order("user_id ASC").Scan(&rows).Error)
+		for _, m := range ms {
+			for _, r := range rows {
+				if r.ConversationID == m.ConversationID && r.ReadID >= m.ID && r.UserID != m.SenderID {
+					readersOf[m.ID] = append(readersOf[m.ID], r.UserID)
+				}
+			}
+		}
+	}
+	readerUsers := map[uint64]User{}
+	{
+		var rids []uint64
+		seen := map[uint64]bool{}
+		for _, list := range readersOf {
+			for _, rid := range list {
+				if !seen[rid] {
+					seen[rid] = true
+					rids = append(rids, rid)
+				}
+			}
+		}
+		if len(rids) > 0 {
+			var rows []User
+			check(a.DB.Where("id IN ?", rids).Find(&rows).Error)
+			for _, r := range rows {
+				readerUsers[r.ID] = r
+			}
+		}
+	}
+	viewCounts := map[uint64]int64{}
+	{
+		var rows []struct {
+			MessageID uint64
+			Count     int64
+		}
+		check(a.DB.Model(&MessageView{}).Select("message_id, count(*) as count").
+			Where("message_id IN ?", ids).Group("message_id").Scan(&rows).Error)
+		for _, r := range rows {
+			viewCounts[r.MessageID] = r.Count
+		}
+	}
+	mediaOf := map[uint64][]Media{}
+	reactionsOf := map[uint64][]reactionCount{}
+	pollsOf := map[uint64]map[string]any{}
+	{
+		var ats []Attachment
+		check(a.DB.Where("message_id IN ?", ids).Find(&ats).Error)
+		if len(ats) > 0 {
+			mediaIDs := make([]uint64, 0, len(ats))
+			for _, at := range ats {
+				mediaIDs = append(mediaIDs, at.MediaID)
+			}
+			var mediaRows []Media
+			check(a.DB.Where("id IN ?", mediaIDs).Order("id ASC").Find(&mediaRows).Error)
+			byID := map[uint64]Media{}
+			for _, f := range mediaRows {
+				byID[f.ID] = f
+			}
+			// Keep the old media order (media id ascending) per message.
+			for _, f := range mediaRows {
+				for _, at := range ats {
+					if at.MediaID == f.ID {
+						mediaOf[at.MessageID] = append(mediaOf[at.MessageID], byID[at.MediaID])
+					}
+				}
+			}
+		}
+		var rrows []reactionCount
+		check(a.DB.Model(&Reaction{}).
+			Select("message_id, emoji, count(*) as count, max(case when user_id = ? then 1 else 0 end) = 1 as mine", u.ID).
+			Where("message_id IN ?", ids).Group("message_id, emoji").Scan(&rrows).Error)
+		for _, r := range rrows {
+			reactionsOf[r.MessageID] = append(reactionsOf[r.MessageID], r)
+		}
+		var pollIDs []uint64
+		for _, m := range ms {
+			if m.Kind == "poll" && !m.Deleted {
+				pollIDs = append(pollIDs, m.ID)
+			}
+		}
+		if len(pollIDs) > 0 {
+			var polls []Poll
+			check(a.DB.Where("message_id IN ?", pollIDs).Find(&polls).Error)
+			voteCounts := map[uint64]map[int]int64{}
+			var vrows []struct {
+				MessageID uint64
+				Choice    int
+				Total     int64
+			}
+			check(a.DB.Model(&Vote{}).Select("message_id, choice, count(*) as total").
+				Where("message_id IN ?", pollIDs).Group("message_id, choice").Scan(&vrows).Error)
+			for _, v := range vrows {
+				if voteCounts[v.MessageID] == nil {
+					voteCounts[v.MessageID] = map[int]int64{}
+				}
+				voteCounts[v.MessageID][v.Choice] = v.Total
+			}
+			myChoice := map[uint64]int{}
+			var myVotes []Vote
+			check(a.DB.Where("message_id IN ? AND user_id = ?", pollIDs, u.ID).Find(&myVotes).Error)
+			for _, v := range myVotes {
+				myChoice[v.MessageID] = v.Choice
+			}
+			for _, p := range polls {
+				var options []string
+				check(json.Unmarshal([]byte(a.unseal(p.Options)), &options))
+				counts := make([]int64, len(options))
+				for choice, total := range voteCounts[p.MessageID] {
+					if choice >= 0 && choice < len(counts) {
+						counts[choice] = total
+					}
+				}
+				choice, ok := myChoice[p.MessageID]
+				if !ok {
+					choice = -1
+				}
+				pollsOf[p.MessageID] = map[string]any{"question": a.unseal(p.Question), "options": options, "counts": counts, "choice": choice, "closed": p.Closed}
+			}
+		}
+	}
+	for i, m := range ms {
+		view := map[string]any{"id": m.ID, "conversation_id": m.ConversationID, "sender_id": m.SenderID, "client_id": m.ClientID, "kind": m.Kind, "reply_id": m.ReplyID, "forward_id": m.ForwardID, "deleted": m.Deleted, "edited": m.Edited, "created_at": m.CreatedAt, "body": "", "caption": "", "media": []Media{}}
+		if sender, ok := senders[m.SenderID]; ok {
+			view["sender"] = publicUser(sender)
+		}
+		seenBy := []any{}
+		for _, rid := range readersOf[m.ID] {
+			if reader, ok := readerUsers[rid]; ok {
+				seenBy = append(seenBy, publicUser(reader))
+			}
+		}
+		view["views"] = viewCounts[m.ID]
+		view["seen_count"] = len(seenBy)
+		if len(seenBy) > 50 {
+			seenBy = seenBy[:50]
+		}
+		view["seen_by"] = seenBy
+		if !m.Deleted {
+			view["body"] = a.unseal(m.Body)
+			view["caption"] = a.unseal(m.Caption)
+			if media, ok := mediaOf[m.ID]; ok {
+				view["media"] = media
+			}
+			view["reactions"] = reactionsOf[m.ID]
+			if poll, ok := pollsOf[m.ID]; ok {
+				view["poll"] = poll
+			}
+		}
+		views[i] = view
+	}
+	return views
 }
 func (a *App) messages(w http.ResponseWriter, r *http.Request, u User) {
 	c, mem := a.member(u, id(r))
@@ -111,48 +253,122 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	var ms []Message
 	check(q.Limit(limit(r)).Find(&ms).Error)
-	if c.Kind == "channel" {
-		// Channel post views: one per viewer, sender excluded.
+	if c.Kind == "channel" && len(ms) > 0 {
+		// Channel post views: one per viewer, sender excluded. New
+		// views are broadcast to all members in one batched event so
+		// view counters update in realtime.
+		pageIDs := make([]uint64, 0, len(ms))
 		for _, m := range ms {
-			if m.SenderID != u.ID {
-				_ = a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&MessageView{MessageID: m.ID, UserID: u.ID}).Error
+			pageIDs = append(pageIDs, m.ID)
+		}
+		var already []uint64
+		check(a.DB.Model(&MessageView{}).Where("user_id = ? AND message_id IN ?", u.ID, pageIDs).
+			Pluck("message_id", &already).Error)
+		seen := map[uint64]bool{}
+		for _, mid := range already {
+			seen[mid] = true
+		}
+		var fresh []MessageView
+		var freshIDs []uint64
+		for _, m := range ms {
+			if m.SenderID != u.ID && !seen[m.ID] {
+				fresh = append(fresh, MessageView{MessageID: m.ID, UserID: u.ID})
+				freshIDs = append(freshIDs, m.ID)
 			}
 		}
+		if len(fresh) > 0 {
+			check(a.DB.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(fresh, 200).Error)
+			var rows []struct {
+				MessageID uint64
+				Count     int64
+			}
+			check(a.DB.Model(&MessageView{}).Select("message_id, count(*) as count").
+				Where("message_id IN ?", freshIDs).Group("message_id").Scan(&rows).Error)
+			items := make([]map[string]any, 0, len(rows))
+			for _, row := range rows {
+				items = append(items, map[string]any{"message_id": row.MessageID, "views": row.Count})
+			}
+			a.broadcast(c.ID, "message.views.updated", map[string]any{"conversation_id": c.ID, "items": items})
+		}
 	}
-	out := []any{}
-	for _, m := range ms {
-		out = append(out, a.messageView(m, u))
+	views := a.messageViews(ms, u)
+	out := make([]any, len(views))
+	for i, v := range views {
+		out[i] = v
 	}
 	respond(w, 200, out)
 }
-func (a *App) sendMessage(w http.ResponseWriter, r *http.Request, u User) {
+func (a *App) sendRate(u User) {
 	if !a.rate("send:"+strconv.FormatUint(u.ID, 10), 120, time.Minute) {
 		fail(429, "message rate exceeded")
 	}
+}
+func (a *App) sendMessage(w http.ResponseWriter, r *http.Request, u User) {
+	a.sendRate(u)
 	c, mem := a.member(u, id(r))
+	var b sendBody
+	decode(r, &b)
+	a.deliverMessage(w, u, c, mem, b, 0, false)
+}
+
+// sendDirectMessage sends the first (or any) message to a peer by
+// identity, creating the direct conversation in the same transaction
+// as the message when it does not exist yet. This is what makes
+// opening a private chat free: nothing is persisted until this call
+// succeeds, and a failed validation leaves no empty chat behind. The
+// response is the usual message view; its conversation_id is the real
+// conversation id the client should adopt. Retrying with the same
+// client_id returns the original message (200) without duplicating
+// the conversation or the message.
+func (a *App) sendDirectMessage(w http.ResponseWriter, r *http.Request, u User) {
+	a.sendRate(u)
+	var b struct {
+		sendBody
+		Identity string `json:"identity"`
+	}
+	decode(r, &b)
+	v := a.directPeer(u, b.Identity)
+	key := directKey(u.ID, v.ID)
+	var existing Conversation
+	if a.DB.Where("direct_key = ?", key).First(&existing).Error == nil {
+		c, mem := a.member(u, existing.ID)
+		a.deliverMessage(w, u, c, mem, b.sendBody, v.ID, false)
+		return
+	}
+	c := Conversation{Kind: "direct", Visibility: "private", OwnerID: u.ID, DirectKey: &key}
+	mem := Member{UserID: u.ID, Permissions: "{}"}
+	a.deliverMessage(w, u, c, mem, b.sendBody, v.ID, true)
+}
+
+// deliverMessage validates and stores one message. With
+// createDirect=true, c is an unpersisted direct conversation that is
+// created (with both members) inside the message transaction, so any
+// validation failure leaves no conversation behind.
+func (a *App) deliverMessage(w http.ResponseWriter, u User, c Conversation, mem Member, b sendBody, peerID uint64, createDirect bool) {
 	a.require(u, "chat.send")
 	if c.Kind == "channel" {
 		a.chatPermission(u, c, mem, "post")
 	}
 	if c.Kind == "direct" {
-		var peer Member
-		check(a.DB.Where("conversation_id = ? AND user_id <> ?", c.ID, u.ID).First(&peer).Error)
-		if a.blocked(u.ID, peer.UserID) {
+		if peerID == 0 {
+			var peer Member
+			check(a.DB.Where("conversation_id = ? AND user_id <> ?", c.ID, u.ID).First(&peer).Error)
+			peerID = peer.UserID
+		}
+		if a.blocked(u.ID, peerID) {
 			fail(403, "direct messaging unavailable")
 		}
 	}
-	var b sendBody
-	decode(r, &b)
 	if len(b.ClientID) < 8 || len(b.ClientID) > 64 {
 		fail(400, "client_id must be a stable random identifier (8..64 chars)")
 	}
 	var duplicate Message
 	if a.DB.Where("sender_id = ? AND client_id = ?", u.ID, b.ClientID).First(&duplicate).Error == nil {
-		if duplicate.ConversationID != c.ID {
-			fail(409, "client_id reused in another conversation")
+		if a.duplicateBelongs(duplicate, c, createDirect) {
+			respond(w, 200, a.messageView(duplicate, u))
+			return
 		}
-		respond(w, 200, a.messageView(duplicate, u))
-		return
+		fail(409, "client_id reused in another conversation")
 	}
 	l := a.limitsFor(u)
 	forward := false
@@ -224,9 +440,30 @@ func (a *App) sendMessage(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	m := Message{ConversationID: c.ID, SenderID: u.ID, ClientID: b.ClientID, Kind: b.Kind, Body: a.seal(b.Body), Caption: a.seal(b.Caption), ReplyID: b.ReplyID, ForwardID: b.ForwardID}
 	err := a.DB.Transaction(func(tx *gorm.DB) error {
-		var current Member
-		if e := tx.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&current).Error; e != nil {
-			return e
+		if createDirect {
+			if e := tx.Create(&c).Error; e != nil {
+				return e
+			}
+			for _, uid := range []uint64{u.ID, peerID} {
+				if e := tx.Create(&Member{ConversationID: c.ID, UserID: uid, Permissions: "{}"}).Error; e != nil {
+					return e
+				}
+			}
+			m.ConversationID = c.ID
+		} else {
+			// Lock the conversation row so a concurrent dead-direct
+			// cleanup cannot purge it under this send.
+			var locked Conversation
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, c.ID).Error; e != nil {
+				return e
+			}
+			var current Member
+			if e := tx.Where("conversation_id = ? AND user_id = ? AND NOT EXISTS (?)", c.ID, u.ID,
+				tx.Model(&ConversationBan{}).Select("1").Where("conversation_bans.conversation_id = ? AND conversation_bans.user_id = ?", c.ID, u.ID)).First(&current).Error; e != nil {
+				// Removed/banned between the member check and this
+				// transaction: the message must not land.
+				return APIError{404, "conversation not found"}
+			}
 		}
 		if e := tx.Create(&m).Error; e != nil {
 			return e
@@ -266,22 +503,50 @@ func (a *App) sendMessage(w http.ResponseWriter, r *http.Request, u User) {
 				return e
 			}
 		}
-		return tx.Model(&Conversation{}).Where("id = ?", c.ID).Update("updated_at", time.Now()).Error
+		return tx.Model(&Conversation{}).Where("id = ?", c.ID).
+			Updates(map[string]any{"last_message_id": m.ID, "updated_at": time.Now()}).Error
 	})
 	if err != nil {
 		if e, ok := err.(APIError); ok {
 			panic(e)
 		}
 		var retry Message
-		if a.DB.Where("sender_id = ? AND client_id = ? AND conversation_id = ?", u.ID, b.ClientID, c.ID).First(&retry).Error == nil {
+		if a.DB.Where("sender_id = ? AND client_id = ?", u.ID, b.ClientID).First(&retry).Error == nil &&
+			a.duplicateBelongs(retry, c, createDirect) {
 			respond(w, 200, a.messageView(retry, u))
 			return
+		}
+		// Lost a race creating the direct chat (the peer, or another
+		// device, sent first): deliver into the winner instead.
+		if createDirect && errors.Is(err, gorm.ErrDuplicatedKey) {
+			var existing Conversation
+			if a.DB.Where("direct_key = ?", *c.DirectKey).First(&existing).Error == nil {
+				c2, mem2 := a.member(u, existing.ID)
+				a.deliverMessage(w, u, c2, mem2, b, peerID, false)
+				return
+			}
 		}
 		check(err)
 	}
 	_ = a.DB.Model(&Member{}).Where("conversation_id = ?", c.ID).Update("hidden_chat", false).Error
 	a.broadcast(c.ID, "message.created", map[string]any{"conversation_id": c.ID, "message_id": m.ID})
 	respond(w, 201, a.messageView(m, u))
+}
+
+// duplicateBelongs reports whether an existing message with the same
+// client_id is the idempotent original of this send: same conversation,
+// or (for a deferred direct send) the direct chat with this peer that
+// a concurrent first message just created.
+func (a *App) duplicateBelongs(duplicate Message, c Conversation, createDirect bool) bool {
+	if c.ID != 0 {
+		return duplicate.ConversationID == c.ID
+	}
+	if !createDirect || c.DirectKey == nil {
+		return false
+	}
+	var conv Conversation
+	return a.DB.First(&conv, duplicate.ConversationID).Error == nil &&
+		conv.DirectKey != nil && *conv.DirectKey == *c.DirectKey
 }
 func (e APIError) Error() string { return e.Message }
 func (a *App) editMessage(w http.ResponseWriter, r *http.Request, u User) {
@@ -380,9 +645,10 @@ func (a *App) pins(w http.ResponseWriter, r *http.Request, u User) {
 		q = q.Where("id < ?", v)
 	}
 	check(q.Find(&ms).Error)
-	out := []any{}
-	for _, m := range ms {
-		out = append(out, a.messageView(m, u))
+	views := a.messageViews(ms, u)
+	out := make([]any, len(views))
+	for i, v := range views {
+		out[i] = v
 	}
 	respond(w, 200, out)
 }
@@ -396,9 +662,14 @@ func (a *App) react(w http.ResponseWriter, r *http.Request, u User) {
 	if utf8.RuneCountInString(b.Emoji) > 8 {
 		fail(400, "reaction too long")
 	}
-	if b.Emoji == "" {
-		check(a.DB.Delete(&Reaction{}, "message_id = ? AND user_id = ?", m.ID, u.ID).Error)
-	} else {
+	// Toggle: sending the emoji I already reacted with removes my
+	// reaction (tapping my own chip again); a different emoji replaces
+	// it, and "" always removes. Removal is allowed even if the emoji
+	// is no longer in the conversation's allowed list.
+	var mine Reaction
+	hasMine := a.DB.Where("message_id = ? AND user_id = ?", m.ID, u.ID).First(&mine).Error == nil
+	removed := false
+	if b.Emoji != "" && !(hasMine && mine.Emoji == b.Emoji) {
 		var conv Conversation
 		if a.DB.First(&conv, m.ConversationID).Error == nil && conv.AllowedReactions != "" {
 			var allowed []string
@@ -407,10 +678,200 @@ func (a *App) react(w http.ResponseWriter, r *http.Request, u User) {
 				fail(403, "reaction not allowed in this conversation")
 			}
 		}
-		check(a.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}, {Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"emoji"})}).Create(&Reaction{MessageID: m.ID, UserID: u.ID, Emoji: b.Emoji}).Error)
 	}
+	noticeID := uint64(0)
+	noticeRemoved := false
+	check(a.DB.Transaction(func(tx *gorm.DB) error {
+		if b.Emoji == "" || (hasMine && mine.Emoji == b.Emoji) {
+			if e := tx.Delete(&Reaction{}, "message_id = ? AND user_id = ?", m.ID, u.ID).Error; e != nil {
+				return e
+			}
+			removed = hasMine
+			b.Emoji = ""
+			if m.SenderID != u.ID {
+				res := tx.Delete(&ReactionNotification{}, "message_id = ? AND reactor_id = ?", m.ID, u.ID)
+				if res.Error != nil {
+					return res.Error
+				}
+				noticeRemoved = res.RowsAffected > 0
+			}
+			return nil
+		}
+		if e := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}, {Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"emoji"})}).Create(&Reaction{MessageID: m.ID, UserID: u.ID, Emoji: b.Emoji}).Error; e != nil {
+			return e
+		}
+		if m.SenderID != u.ID {
+			// Telegram-style reaction notification for the message
+			// author: one unseen row per (message, reactor); changing
+			// the emoji refreshes it back to unseen.
+			notice := ReactionNotification{
+				UserID: m.SenderID, ConversationID: m.ConversationID,
+				MessageID: m.ID, ReactorID: u.ID, Emoji: b.Emoji, Seen: false,
+			}
+			if e := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "message_id"}, {Name: "reactor_id"}, {Name: "user_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"emoji", "seen", "conversation_id", "updated_at"}),
+			}).Create(&notice).Error; e != nil {
+				return e
+			}
+			var stored ReactionNotification
+			if e := tx.Where("message_id = ? AND reactor_id = ?", m.ID, u.ID).First(&stored).Error; e != nil {
+				return e
+			}
+			noticeID = stored.ID
+		}
+		return nil
+	}))
 	a.broadcast(m.ConversationID, "message.updated", map[string]any{"conversation_id": m.ConversationID, "message_id": m.ID})
-	respond(w, 200, map[string]bool{"ok": true})
+	if noticeID > 0 {
+		a.Hub.Emit(m.SenderID, map[string]any{
+			"type": "reaction.notification", "reaction_notification_id": noticeID,
+			"conversation_id": m.ConversationID, "message_id": m.ID,
+			"reactor_id": u.ID, "emoji": b.Emoji,
+		})
+	}
+	if noticeRemoved {
+		a.Hub.Emit(m.SenderID, map[string]any{
+			"type":            "reaction.notification.removed",
+			"conversation_id": m.ConversationID, "message_id": m.ID, "reactor_id": u.ID,
+		})
+	}
+	respond(w, 200, map[string]any{"ok": true, "emoji": b.Emoji, "removed": removed})
+}
+
+// reactionNotificationView adds the reactor's public profile and a
+// ready-to-show Persian line; conversation_id + message_id are the
+// jump target.
+func reactionNotificationView(n ReactionNotification, reactor *User) map[string]any {
+	view := map[string]any{
+		"id": n.ID, "user_id": n.UserID, "conversation_id": n.ConversationID,
+		"message_id": n.MessageID, "reactor_id": n.ReactorID, "emoji": n.Emoji,
+		"seen": n.Seen, "created_at": n.CreatedAt, "updated_at": n.UpdatedAt,
+	}
+	if reactor != nil {
+		view["reactor"] = publicUser(*reactor)
+		view["text"] = reactor.Name + " با " + n.Emoji + " به پیام شما واکنش نشان داد"
+	}
+	return view
+}
+
+func (a *App) reactionNotifications(w http.ResponseWriter, r *http.Request, u User) {
+	ns := []ReactionNotification{}
+	q := a.DB.Where("user_id = ? AND conversation_id NOT IN (?)", u.ID, bannedConversationIDs(a.DB, u.ID)).Order("id DESC").Limit(limit(r))
+	if r.URL.Query().Get("unseen") == "true" {
+		q = q.Where("seen = ?", false)
+	}
+	if v := cursor(r, "before"); v > 0 {
+		q = q.Where("id < ?", v)
+	}
+	check(q.Find(&ns).Error)
+	reactors := map[uint64]User{}
+	if len(ns) > 0 {
+		ids := []uint64{}
+		seen := map[uint64]bool{}
+		for _, n := range ns {
+			if !seen[n.ReactorID] {
+				seen[n.ReactorID] = true
+				ids = append(ids, n.ReactorID)
+			}
+		}
+		var users []User
+		check(a.DB.Where("id IN ?", ids).Find(&users).Error)
+		for _, p := range users {
+			reactors[p.ID] = p
+		}
+	}
+	out := make([]any, 0, len(ns))
+	for _, n := range ns {
+		var reactor *User
+		if p, ok := reactors[n.ReactorID]; ok {
+			reactor = &p
+		}
+		out = append(out, reactionNotificationView(n, reactor))
+	}
+	respond(w, 200, out)
+}
+
+// markReactionNotificationsSeen marks my reaction notifications seen
+// by id list, conversation, message, or all at once. The single-item
+// route PUT /reaction-notifications/{id}/seen needs no body.
+func (a *App) markReactionNotificationsSeen(w http.ResponseWriter, r *http.Request, u User) {
+	q := a.DB.Model(&ReactionNotification{}).Where("user_id = ? AND seen = ?", u.ID, false)
+	if r.PathValue("id") != "" {
+		q = q.Where("id = ?", id(r))
+	} else {
+		var b struct {
+			IDs            []uint64 `json:"ids"`
+			ConversationID uint64   `json:"conversation_id"`
+			MessageID      uint64   `json:"message_id"`
+			All            bool     `json:"all"`
+		}
+		decode(r, &b)
+		switch {
+		case len(b.IDs) > 0:
+			if len(b.IDs) > 500 {
+				fail(400, "too many ids")
+			}
+			q = q.Where("id IN ?", b.IDs)
+		case b.ConversationID > 0:
+			q = q.Where("conversation_id = ?", b.ConversationID)
+		case b.MessageID > 0:
+			q = q.Where("message_id = ?", b.MessageID)
+		case b.All:
+		default:
+			fail(400, "ids, conversation_id, message_id or all is required")
+		}
+	}
+	res := q.Update("seen", true)
+	check(res.Error)
+	if res.RowsAffected > 0 {
+		a.Hub.Emit(u.ID, map[string]any{"type": "reaction.notifications.seen", "count": res.RowsAffected})
+	}
+	respond(w, 200, map[string]any{"ok": true, "seen": res.RowsAffected})
+}
+
+// reactionViewers lists who reacted to a message with which emoji,
+// for the reaction-viewers modal. Cursor pagination by reactor user
+// id: after=<last user_id of the previous page>&limit=, optionally
+// filtered with emoji=<emoji>. Members only.
+func (a *App) reactionViewers(w http.ResponseWriter, r *http.Request, u User) {
+	m := a.messageFor(u, id(r))
+	q := a.DB.Where("message_id = ?", m.ID).Order("user_id ASC").Limit(limit(r))
+	if emoji := r.URL.Query().Get("emoji"); emoji != "" {
+		if utf8.RuneCountInString(emoji) > 8 {
+			fail(400, "reaction too long")
+		}
+		q = q.Where("emoji = ?", emoji)
+	}
+	if v := cursor(r, "after"); v > 0 {
+		q = q.Where("user_id > ?", v)
+	}
+	var reactions []Reaction
+	check(q.Find(&reactions).Error)
+	users := map[uint64]User{}
+	if len(reactions) > 0 {
+		ids := make([]uint64, 0, len(reactions))
+		for _, reaction := range reactions {
+			ids = append(ids, reaction.UserID)
+		}
+		var rows []User
+		check(a.DB.Where("id IN ?", ids).Find(&rows).Error)
+		for _, p := range rows {
+			users[p.ID] = p
+		}
+	}
+	out := make([]any, 0, len(reactions))
+	for _, reaction := range reactions {
+		entry := map[string]any{
+			"message_id": m.ID, "conversation_id": m.ConversationID,
+			"user_id": reaction.UserID, "emoji": reaction.Emoji,
+		}
+		if p, ok := users[reaction.UserID]; ok {
+			entry["user"] = publicUser(p)
+		}
+		out = append(out, entry)
+	}
+	respond(w, 200, out)
 }
 func (a *App) vote(w http.ResponseWriter, r *http.Request, u User) {
 	m := a.messageFor(u, id(r))
@@ -451,12 +912,21 @@ func (a *App) markRead(w http.ResponseWriter, r *http.Request, u User) {
 	if m.ConversationID != c.ID {
 		fail(400, "wrong conversation")
 	}
-	check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ? AND read_id < ?", c.ID, u.ID, m.ID).Update("read_id", m.ID).Error)
-	a.broadcast(c.ID, "message.read", map[string]any{"conversation_id": c.ID, "user_id": u.ID, "message_id": m.ID, "reader": publicUser(u)})
+	res := a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ? AND read_id < ?", c.ID, u.ID, m.ID).Update("read_id", m.ID)
+	check(res.Error)
+	if res.RowsAffected > 0 {
+		// Seen count for the read-up-to message, so clients can update
+		// seen counters in realtime without refetching.
+		var seenCount int64
+		check(a.DB.Model(&Member{}).
+			Where("conversation_id = ? AND user_id <> ? AND read_id >= ?", c.ID, m.SenderID, m.ID).
+			Count(&seenCount).Error)
+		a.broadcast(c.ID, "message.read", map[string]any{"conversation_id": c.ID, "user_id": u.ID, "message_id": m.ID, "reader": publicUser(u), "seen_count": seenCount})
+	}
 	respond(w, 200, map[string]bool{"ok": true})
 }
 func purgeMessage(tx *gorm.DB, mid uint64) error {
-	for _, m := range []any{&Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Poll{}, &Vote{}, &Notification{}, &MessageView{}} {
+	for _, m := range []any{&Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &ReactionNotification{}, &Poll{}, &Vote{}, &Notification{}, &MessageView{}} {
 		if e := tx.Delete(m, "message_id = ?", mid).Error; e != nil {
 			return e
 		}

@@ -1,5 +1,5 @@
 import type { Media, Session } from './types';
-export class ApiError extends Error {constructor(public status:number,message:string){super(message);}}
+export class ApiError extends Error {constructor(public status:number,message:string,public code?:string,public banned?:boolean){super(message);}}
 export function normalizeServer(input:string) {
   const u=new URL(input.trim() || location.origin);
   if(u.username||u.password||u.search||u.hash)throw new Error('آدرس سرور معتبر نیست / Invalid server URL');
@@ -12,7 +12,7 @@ export async function request<T>(session:Pick<Session,'server'|'token'>,path:str
     ...(body!==undefined?{body:JSON.stringify(body)}:{}),signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
   });
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new ApiError(response.status,data.error || `Request failed (${response.status})`);
+  if(!response.ok)throw new ApiError(response.status,data.error || `Request failed (${response.status})`,typeof data.code==='string'?data.code:typeof data.error_code==='string'?data.error_code:undefined,data.banned===true||undefined);
   return data as T;
 }
 

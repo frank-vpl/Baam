@@ -34,9 +34,20 @@ import java.time.LocalDate
 import org.json.JSONObject
 
 
+/** Result of [rememberAvailability]: inline error plus pending state. */
+data class AvailabilityCheck(val error: String? = null, val checking: Boolean = false)
+
+private val availabilityIdRegex = Regex("^[a-z][a-z0-9_]{2,31}$")
+
 /**
- * Debounced username/slug availability check. Returns the inline Persian
- * "already taken" error, or null when free / unchanged / not yet valid.
+ * Debounced username/slug availability check. IDs are unique across users,
+ * groups and channels, so both namespaces are always queried — an account's
+ * ID cannot be reused for a group/channel and vice versa. [kind] ("user" or
+ * "conversation") only decides which namespace is asked first. Returns the
+ * inline Persian "already taken" error, and reports [AvailabilityCheck.checking]
+ * from the moment a changed, valid ID is typed until its result arrives, so
+ * callers can keep submit blocked in the meantime. An unchanged ID (editing
+ * your own profile / group / channel) needs no check.
  */
 @Composable
 fun rememberAvailability(
@@ -45,19 +56,43 @@ fun rememberAvailability(
   value: String,
   current: String = "",
   server: String? = null,
-): String? {
-  var taken by remember(kind) { mutableStateOf<String?>(null) }
+): AvailabilityCheck {
   val v = value.trim().lowercase()
-  LaunchedEffect(v, server) {
-    taken = null
-    if (v.isEmpty() || v == current.trim().lowercase()) return@LaunchedEffect
-    if (!Regex("^[a-z][a-z0-9_]{2,31}$").matches(v)) return@LaunchedEffect
+  val currentId = current.trim().lowercase()
+  val needsCheck = v.isNotEmpty() && v != currentId && availabilityIdRegex.matches(v)
+  // Last completed result, keyed by everything it was checked against, so a
+  // stale result for an older value never unblocks or errors the new one.
+  var result by
+    remember(kind) { mutableStateOf<Triple<String, String, String?>?>(null) }
+  var resultError by remember(kind) { mutableStateOf<String?>(null) }
+  LaunchedEffect(v, currentId, server) {
+    if (!needsCheck) return@LaunchedEffect
     kotlinx.coroutines.delay(500)
-    val available =
-      runCatching { vm.api.availability(kind, v, server) }.getOrNull() ?: return@LaunchedEffect
-    if (!available) taken = "این آیدی قبلاً گرفته شده است"
+    var taken = false
+    for (checkKind in listOf(kind, "user", "conversation").distinct()) {
+      val available =
+        try {
+          vm.api.availability(checkKind, v, server)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          throw e
+        } catch (_: Throwable) {
+          null // network failure: stay fail-open, the server still rejects dupes
+        }
+      if (available == false) {
+        taken = true
+        break
+      }
+    }
+    resultError =
+      if (taken) "این آیدی قبلاً توسط کاربر، گروه یا کانال دیگری گرفته شده است" else null
+    result = Triple(v, currentId, server)
   }
-  return taken
+  if (!needsCheck) return AvailabilityCheck()
+  val checked = result == Triple(v, currentId, server)
+  return AvailabilityCheck(
+    error = if (checked) resultError else null,
+    checking = !checked,
+  )
 }
 
 /** Primary (Signal blue) button colors with guaranteed white text in both themes. */
@@ -437,4 +472,132 @@ fun ImageViewerDialog(
       }
     }
   }
+}
+
+/**
+ * Normalizes one list entry (story viewer, reaction viewer, reader) into a
+ * plain user object. Tolerates a flat publicUser, a nested
+ * user/reactor/viewer/profile object, and flat user_id-style fields, so the
+ * profile UI does not depend on which shape the server picked.
+ */
+fun profileUserOf(entry: JSONObject): JSONObject {
+  val nested =
+    entry.optJSONObject("user")
+      ?: entry.optJSONObject("reactor")
+      ?: entry.optJSONObject("viewer")
+      ?: entry.optJSONObject("profile")
+  if (nested != null) return nested
+  if (entry.text("name").isNotBlank() || entry.text("username").isNotBlank()) return entry
+  return obj(
+    "id" to
+      listOf(entry.optLong("user_id"), entry.optLong("reactor_id"), entry.optLong("viewer_id"))
+        .firstOrNull { it > 0 },
+    "name" to entry.text("user_name").ifBlank { entry.text("reactor_name") },
+    "username" to entry.text("user_username").ifBlank { entry.text("reactor_username") },
+    "avatar_id" to entry.optLong("user_avatar_id"),
+    "bio" to entry.text("bio"),
+    "badge" to entry.text("badge"),
+    "online" to entry.optBoolean("online"),
+    "last_seen_at" to entry.text("last_seen_at"),
+  )
+}
+
+/**
+ * A user's profile as a modal: avatar, name, @username, presence and bio,
+ * with a message button that opens (or creates locally) the direct chat.
+ * Used from the story-viewers and reaction-viewers lists, where navigating
+ * away to a full profile screen would lose the list underneath. Fresh
+ * details are fetched by username when available, so a sparse list entry
+ * still shows the full bio/presence.
+ */
+@Composable
+fun UserProfileDialog(vm: MessengerViewModel, user: JSONObject, onDismiss: () -> Unit) {
+  var profile by remember(user.optLong("id"), user.text("username")) { mutableStateOf(user) }
+  LaunchedEffect(user.text("username")) {
+    val username = user.text("username")
+    if (username.isNotBlank()) {
+      val fresh =
+        runCatching {
+            vm.api.json(
+              "GET",
+              "/users/lookup?identity=" + android.net.Uri.encode(username),
+            )
+          }
+          .getOrNull()
+      if (fresh != null && (fresh.optLong("id") == user.optLong("id") || user.optLong("id") <= 0))
+        profile = fresh
+    }
+  }
+  val isSelf = profile.optLong("id") > 0 && profile.optLong("id") == vm.userId
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = { Text("پروفایل", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Avatar(
+          vm,
+          profile.text("name").ifBlank { profile.text("username") },
+          profile.optLong("avatar_id"),
+          96,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            profile.text("name").ifBlank { profile.text("username") },
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+          )
+          Badge(profile.text("badge"))
+        }
+        if (profile.text("username").isNotBlank())
+          UsernameText(profile.text("username"), style = MaterialTheme.typography.bodyMedium)
+        Text(
+          presenceLabel(profile.optBoolean("online"), profile.text("last_seen_at")),
+          color =
+            if (profile.optBoolean("online")) Color(0xFF2E9E5B)
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+          profile.text("bio").ifBlank { "بیویی ثبت نشده است." },
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodyMedium,
+          textAlign = TextAlign.Center,
+        )
+        if (profile.optLong("id") > 0)
+          Text(
+            "شناسهٔ کاربری: ${profile.optLong("id")}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,
+          )
+        if (isSelf)
+          Text(
+            "این پروفایل توست.",
+            color = SignalBlue,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+      }
+    },
+    confirmButton = {
+      if (!isSelf)
+        Button(
+          onClick = {
+            onDismiss()
+            vm.openPendingDirect(profile)
+          },
+          shape = RoundedCornerShape(20.dp),
+          colors = signalButtonColors(),
+        ) {
+          Text("پیام")
+        }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
 }

@@ -38,10 +38,9 @@ object AudioPlayback {
         duration = p.duration.takeIf { it > 0 } ?: duration
         isPlaying = p.isPlaying
         if (p.playbackState == Player.STATE_ENDED) {
-          isPlaying = false
-          position = 0L
-          p.seekTo(0)
-          p.pause()
+          // Finished: close the top mini-player completely and release.
+          close()
+          return
         }
         handler.postDelayed(this, 200)
       }
@@ -78,6 +77,17 @@ object AudioPlayback {
         )
         .build()
         .apply {
+          addListener(
+            object : Player.Listener {
+              override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && mediaId == id) close()
+              }
+
+              override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (mediaId == id) close()
+              }
+            }
+          )
           setMediaItem(MediaItem.fromUri(vm.api.mediaUrl(id)))
           prepare()
           playWhenReady = true
@@ -179,6 +189,67 @@ fun AudioMiniPlayer() {
           modifier = Modifier.fillMaxWidth().height(24.dp),
         )
       }
+    }
+  }
+}
+
+/**
+ * Subtle incoming-message tone, synthesized locally (no asset, no network).
+ * A short soft sine blip with a fade envelope on the notification stream,
+ * throttled so a burst of messages never becomes a burst of beeps.
+ */
+object ChatSound {
+  private var lastPlayedAt = 0L
+  private val handler = Handler(Looper.getMainLooper())
+
+  fun playIncoming() {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastPlayedAt < 900L) return
+    lastPlayedAt = now
+    runCatching {
+      val sampleRate = 44100
+      val durationMs = 130
+      val count = sampleRate * durationMs / 1000
+      val buffer = ShortArray(count)
+      for (i in 0 until count) {
+        val t = i.toDouble() / sampleRate
+        // Gentle two-step pitch (660 -> 880 Hz) with attack/decay envelope.
+        val freq = if (i < count / 2) 660.0 else 880.0
+        val envelope = kotlin.math.sin(Math.PI * i / count)
+        buffer[i] =
+          (kotlin.math.sin(2 * Math.PI * freq * t) * envelope * 0.22 * Short.MAX_VALUE)
+            .toInt()
+            .toShort()
+      }
+      val track =
+        android.media.AudioTrack.Builder()
+          .setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+              .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+              .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+              .build()
+          )
+          .setAudioFormat(
+            android.media.AudioFormat.Builder()
+              .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+              .setSampleRate(sampleRate)
+              .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+              .build()
+          )
+          .setBufferSizeInBytes(buffer.size * 2)
+          .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+          .build()
+      track.write(buffer, 0, buffer.size)
+      track.play()
+      handler.postDelayed(
+        {
+          runCatching {
+            track.stop()
+            track.release()
+          }
+        },
+        durationMs + 120L,
+      )
     }
   }
 }

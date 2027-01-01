@@ -194,10 +194,75 @@ class SessionStore(context: Context) {
       prefs.edit().putStringSet("liked", v.map { it.toString() }.toSet()).apply()
     }
 
+  /** My reaction per message: "messageId:emoji" (tap again removes it). */
+  var myReactions: Map<Long, String>
+    get() =
+      prefs
+        .getStringSet("my_reactions", emptySet())
+        .orEmpty()
+        .mapNotNull { entry ->
+          val id = entry.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
+          val emoji = entry.substringAfter(':', "")
+          if (emoji.isEmpty()) null else id to emoji
+        }
+        .toMap()
+    set(v) {
+      prefs
+        .edit()
+        .putStringSet("my_reactions", v.entries.map { "${it.key}:${it.value}" }.toSet())
+        .apply()
+    }
+
+  /** Unseen reactions to my messages: "conversationId:messageId:emoji:actor". */
+  var unseenReactions: Set<String>
+    get() = prefs.getStringSet("unseen_reactions", emptySet()).orEmpty()
+    set(v) {
+      prefs.edit().putStringSet("unseen_reactions", v).apply()
+    }
+
+  /** Server unread-reaction counts already dismissed locally, per chat. */
+  var dismissedReactionCounts: Map<Long, Int>
+    get() =
+      prefs
+        .getStringSet("dismissed_reaction_counts", emptySet())
+        .orEmpty()
+        .mapNotNull { entry ->
+          val id = entry.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
+          val n = entry.substringAfter(':', "").toIntOrNull() ?: return@mapNotNull null
+          id to n
+        }
+        .toMap()
+    set(v) {
+      prefs
+        .edit()
+        .putStringSet(
+          "dismissed_reaction_counts",
+          v.entries.map { "${it.key}:${it.value}" }.toSet(),
+        )
+        .apply()
+    }
+
   var userId: Long
     get() = prefs.getLong("userId", 0)
     set(v) {
       prefs.edit().putLong("userId", v).apply()
+    }
+
+  /** Incoming-message chat sound; on by default, toggle in app settings. */
+  var chatSoundEnabled: Boolean
+    get() = prefs.getBoolean("chat_sound_enabled", true)
+    set(v) {
+      prefs.edit().putBoolean("chat_sound_enabled", v).apply()
+    }
+
+  /**
+   * Chats cleared/deleted locally: "conversationId:lastMessageId:activityMillis".
+   * A sync must not resurrect them; only a genuinely newer message does.
+   */
+  var hiddenChats: Set<String>
+    get() = prefs.getStringSet("hidden_chats", emptySet()).orEmpty()
+    set(v) {
+      prefs.edit().putStringSet("hidden_chats", v).apply()
     }
 
   var lastNotification: Long
@@ -225,7 +290,21 @@ fun persianServerError(raw: String, code: Int): String {
     e.contains("reaction not allowed") -> "این ری‌اکشن در این گفتگو مجاز نیست"
     e.contains("edit window expired") -> "مهلت ویرایش این پیام تمام شده است؛ حذف همیشه ممکن است"
     e.contains("pin limit") -> "حداکثر ۵ گفتگو می‌توانید سنجاق کنید"
-    e.contains("forced channel") -> "کانال عضویت اجباری باید یک کانال باشد"
+    e.contains("cannot leave") && e.contains("forced") ->
+      "عضویت در این گفتگو اجباری است و امکان خروج از آن نیست"
+    e.contains("forced membership") -> "عضویت در این گفتگو اجباری است و امکان خروج از آن نیست"
+    e.contains("forced channel") || e.contains("forced group") ->
+      "عضویت اجباری فقط برای گروه یا کانال ممکن است"
+    // Removed-member ban: the user was kicked from this group/channel and
+    // stays banned until a manager unbans them, so joining again and
+    // posting both fail with this notice instead of a generic 403.
+    e.contains("banned from") || e.contains("banned in this") ||
+      e.contains("conversation ban") || e.contains("member banned") ||
+      e.contains("you are banned") || e.contains("removed and banned") ||
+      e.contains("is banned") || e.contains("banned user") || e == "banned" ||
+      e.contains("ban not found") ->
+      if (e.contains("ban not found")) "این کاربر در فهرست اعضای حذف‌شده نیست"
+      else "از این گفتگو حذف و مسدود شده‌اید؛ امکان عضویت دوباره یا ارسال پیام در آن را ندارید"
     e.contains("invalid password") -> "رمز فعلی اشتباه است یا رمز تازه معتبر نیست؛ رمز تازه باید حداقل ۱۰ کاراکتر باشد"
     e.contains("report not found") -> "گزارش پیدا نشد؛ شاید قبلاً حذف شده باشد"
     e.contains("bio too long") -> "بیو نباید بیشتر از ۲۰۰ کاراکتر باشد"
@@ -234,6 +313,8 @@ fun persianServerError(raw: String, code: Int): String {
     e.contains("account unavailable") -> "این حساب در دسترس نیست"
     e.contains("session expired") || e.contains("authentication required") ->
       "نشست شما منقضی شده است؛ دوباره وارد شوید"
+    e.contains("username or slug already in use") ->
+      "این آیدی قبلاً توسط کاربر، گروه یا کانال دیگری گرفته شده است"
     e.contains("email or username unavailable") || e.contains("value already in use") ->
       "این ایمیل یا آیدی قبلاً استفاده شده است"
     e.contains("invalid registration") || e.contains("password") ->

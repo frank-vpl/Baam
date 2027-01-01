@@ -75,3 +75,118 @@ body{font-size:16px}.message-text{font-size:16px;line-height:1.9}.chat-row-title
 .story-tap-end{inset-inline-end:0}
 .story-stage .story-caption{position:absolute;bottom:calc(26px + env(safe-area-inset-bottom));inset-inline:24px;z-index:3;color:#fff;text-align:center;font-size:18px;line-height:1.9;text-shadow:0 1px 14px rgba(0,0,0,.65);margin:0;padding:0}
 @media(prefers-reduced-motion:reduce){.story-progress span.current i{animation:none;width:100%}}
+
+/* Scroll-to-bottom, chat-sound toggle, forced-membership note */
+.chat-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.scroll-bottom-button{position:absolute;bottom:16px;inset-inline-end:20px;z-index:12;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--accent);cursor:pointer;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.scroll-bottom-button:hover{color:var(--accent-deep)}
+.scroll-bottom-button b{position:absolute;top:-6px;inset-inline-end:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#6c9275;color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
+.toggle-pill{flex-shrink:0;width:46px;height:27px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--line);display:flex;align-items:center;padding:3px;transition:background .2s}
+.toggle-pill i{width:19px;height:19px;border-radius:50%;background:var(--solid);box-shadow:var(--soft-shadow);transition:transform .2s}
+.toggle-pill.on{background:var(--accent)}
+[dir=rtl] .toggle-pill.on i{transform:translateX(-19px)}
+[dir=ltr] .toggle-pill.on i{transform:translateX(19px)}
+.forced-note{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;line-height:1.9;margin:0}
+@media(prefers-reduced-motion:reduce){.toggle-pill,.toggle-pill i{transition:none}}
+
+/* Per-line message direction: RTL lines right, LTR lines left, on both sides */
+.message-text{text-align:start}
+.message-line{display:block;unicode-bidi:plaintext}
+.message-line[dir=rtl]{direction:rtl;text-align:right}
+.message-line[dir=ltr]{direction:ltr;text-align:left}
+.message-line[dir=auto]{text-align:start}
+.message-bubble{text-align:start}
+.poll-option span[dir=rtl]{direction:rtl;text-align:right}
+.poll-option span[dir=ltr]{direction:ltr;text-align:left}
+
+/* Reply quote: distinct block, colored bar, author + truncated snippet */
+.message-reply{display:flex;gap:8px;align-items:stretch;width:100%;text-align:start;background:rgba(138,172,140,.16);padding:7px 10px;border-radius:9px;margin:0 0 7px;cursor:pointer;color:inherit}
+.message-reply:hover{background:rgba(138,172,140,.26)}
+.mine .message-reply{background:rgba(255,255,255,.14)}
+.mine .message-reply:hover{background:rgba(255,255,255,.22)}
+.reply-bar{flex:0 0 3px;border-radius:2px;background:var(--accent)}
+.mine .reply-bar{background:#cdeeda}
+.reply-quote{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.reply-author{display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mine .reply-author{color:#d8f3e2}
+.reply-snippet{font-size:12px;line-height:1.65;opacity:.88;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.reply-snippet[dir=rtl]{direction:rtl;text-align:right}
+.reply-snippet[dir=ltr]{direction:ltr;text-align:left}
+
+/* Jump highlight (reply quote, pinned banner, reaction @ button) */
+@keyframes jump-highlight{0%,55%{box-shadow:0 0 0 3px var(--mint),0 0 0 6px rgba(166,214,188,.45)}100%{box-shadow:0 2px 5px -4px rgba(28,52,32,.2)}}
+.message-row.jump-highlight .message-bubble{animation:jump-highlight 1.8s ease}
+@media(prefers-reduced-motion:reduce){.message-row.jump-highlight .message-bubble{animation:none;outline:3px solid var(--mint);outline-offset:2px}}
+
+/* Floating buttons: unseen-reaction @ above scroll-to-bottom */
+.chat-fabs{position:absolute;bottom:16px;inset-inline-end:20px;z-index:12;display:flex;flex-direction:column;gap:10px;align-items:center}
+.chat-fabs .scroll-bottom-button{position:relative;bottom:auto;inset-inline-end:auto}
+.reaction-jump-button{position:relative;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--accent);cursor:pointer;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.reaction-jump-button:hover{color:var(--accent-deep)}
+.reaction-jump-button b{position:absolute;top:-6px;inset-inline-end:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#c46a8a;color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
+.reaction-jump-emoji{font-size:20px;line-height:1}
+
+/* Chat-list unseen-reaction indicator */
+.chat-row-preview.has-reaction p{color:var(--accent);font-weight:600}
+.reaction-badge{display:inline-flex;align-items:center;gap:1px;min-width:20px;height:20px;border-radius:7px;background:#c46a8a;color:#fff;font-size:10px;font-weight:600;padding:1px 5px;flex-shrink:0}
+
+/* Reaction chips vs time/seen: chips used to be absolutely positioned at
+   inset-inline-start, which in RTL is the same (right) edge the LTR footer
+   sits on, so they covered the time and seen ticks; on narrow/short bubbles
+   they could reach it in LTR too. Chips now live in normal flow in a meta
+   row pinned LTR — chips left, time/seen right (their existing side) — for
+   own and other bubbles alike. The row wraps, so with many chips or a short
+   message the footer drops to its own line instead of being overlapped. */
+.message-meta{display:flex;align-items:flex-end;flex-wrap:wrap;gap:4px 10px;direction:ltr;margin-top:3px}
+.message-meta:has(.reactions){margin-top:5px}
+.message-meta .message-footer{margin-top:0;margin-left:auto;flex-shrink:0}
+.message-meta .reactions{position:static;inset:auto;flex-wrap:wrap;max-width:100%;z-index:auto}
+.message-meta .reactions button{max-width:100%}
+.message-row:has(.reactions){margin-bottom:0}
+.photo-bubble .message-meta{padding:0 5px 1px}
+.photo-bubble .message-footer{padding:0}
+@media(max-width:760px){.message-meta .reactions button{padding:3px 8px}}
+.field-error{font-size:12px;color:var(--danger);line-height:1.8}.form-stack input[aria-invalid="true"]{border-color:var(--danger)}
+
+/* Reaction/story viewer lists (infinite scroll) and the profile they open */
+.viewer-list{max-height:min(58dvh,540px);overflow-y:auto;overscroll-behavior:contain;margin-inline:-7px;padding-inline:7px}
+.viewer-row{cursor:pointer}
+.viewer-row>span:not(.avatar,.viewer-emoji){display:flex;flex-wrap:wrap;align-items:center;column-gap:6px}
+.viewer-row small{flex-basis:100%}
+.viewer-emoji{font-size:21px;line-height:1;flex-shrink:0;padding-inline-start:6px}
+.viewer-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;color:var(--muted);font-size:13px}
+.viewer-error{display:flex;align-items:center;justify-content:center;gap:10px;padding:12px;color:var(--danger);font-size:13px;text-align:center}
+.viewer-sentinel{height:1px}
+.story-views-button{background:none;border:0;cursor:pointer;font-family:inherit}
+.story-views-button:hover{text-decoration:underline}
+.user-profile{display:flex;flex-direction:column;align-items:center;text-align:center;gap:7px;padding:6px 4px 4px}
+.user-profile h3{font-size:20px;display:flex;align-items:center;gap:6px;margin-top:6px}
+.user-profile-username{color:var(--muted);font-size:13px}
+.user-profile-presence{color:var(--muted);font-size:12px}
+.user-profile p{font-size:14px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+.user-profile .primary-button{margin-top:12px;min-width:170px;justify-content:center}
+
+/* Removed & banned members (manager ban list, unban, banned state) */
+.banned-notice{color:var(--danger);line-height:1.9;text-align:center}
+.banned-note{color:var(--danger)}
+.banned-members-icon{background:rgba(180,76,76,.12);color:var(--danger)}
+.member-remove{color:var(--danger);flex-shrink:0}
+.ban-list{margin-top:4px}
+.ban-row{cursor:default}
+.ban-row:hover{background:transparent}
+.unban-button{width:auto;margin-top:0;min-height:36px;padding:7px 13px;flex-shrink:0}
+.explore-banned{display:flex;align-items:flex-start;gap:7px;color:var(--danger);font-size:13px;line-height:1.9;margin-top:8px}
+.explore-banned svg{flex-shrink:0;margin-top:4px}
+
+/* Swipe-to-reply: own (right) messages swipe left, others (left) swipe
+   right. pan-y keeps vertical scrolling native while horizontal drags
+   reach the pointer handlers; descendants need it too, or a drag that
+   starts on a link/chip would be taken over as a scroll. */
+.message-bubble,.message-bubble button,.message-bubble a{touch-action:pan-y}
+.message-bubble img{-webkit-user-drag:none}
+.message-bubble.is-swiping{cursor:grabbing;user-select:none;-webkit-user-select:none;will-change:transform}
+.swipe-reply-icon{position:absolute;top:50%;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);pointer-events:none;transition:background .15s ease,color .15s ease}
+.swipe-icon-mine{right:-48px}
+.swipe-icon-other{left:-48px}
+.message-bubble.swipe-armed .swipe-reply-icon{background:var(--accent);color:#fff}
+@media(prefers-reduced-motion:reduce){.swipe-reply-icon{transition:none}}

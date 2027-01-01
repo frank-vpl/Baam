@@ -45,7 +45,7 @@ func setup(t *testing.T) *harness {
 			t.Fatal(err)
 		}
 		db = a.DB
-		for _, model := range []any{&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}} {
+		for _, model := range []any{&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}, &ForcedMembership{}, &ReactionNotification{}, &StoryView{}, &MessageView{}, &IdentityName{}, &ConversationBan{}} {
 			_ = db.Migrator().DropTable(model)
 		}
 	} else {
@@ -799,7 +799,9 @@ func TestCompressImageDataShrinksLargePhoto(t *testing.T) {
 	im := image.NewRGBA(image.Rect(0, 0, 3000, 2000))
 	for y := 0; y < 2000; y++ {
 		for x := 0; x < 3000; x++ {
-			n := uint32(x*2654435761 + y*40503); n ^= n >> 13; im.Set(x, y, color.RGBA{uint8(n), uint8(n >> 8), uint8(n >> 16), 255})
+			n := uint32(x*2654435761 + y*40503)
+			n ^= n >> 13
+			im.Set(x, y, color.RGBA{uint8(n), uint8(n >> 8), uint8(n >> 16), 255})
 		}
 	}
 	var buf bytes.Buffer
@@ -817,4 +819,1169 @@ func TestCompressImageDataShrinksLargePhoto(t *testing.T) {
 	if _, mimeType := compressImageData(buf.Bytes(), "gif", 1920); mimeType != "" {
 		t.Fatal("gif must stay untouched")
 	}
+}
+
+func (h *harness) listChats(token string) []map[string]any {
+	h.t.Helper()
+	var cs []map[string]any
+	if e := json.Unmarshal(h.call(token, "GET", "/conversations?limit=100", nil, 200), &cs); e != nil {
+		h.t.Fatal(e)
+	}
+	return cs
+}
+func chatIDs(cs []map[string]any) []uint64 {
+	ids := make([]uint64, 0, len(cs))
+	for _, c := range cs {
+		ids = append(ids, uint64(c["id"].(float64)))
+	}
+	return ids
+}
+func containsID(ids []uint64, want uint64) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+func (h *harness) count(model any, where string, args ...any) int64 {
+	h.t.Helper()
+	var n int64
+	q := h.a.DB.Model(model)
+	if where != "" {
+		q = q.Where(where, args...)
+	}
+	if e := q.Count(&n).Error; e != nil {
+		h.t.Fatal(e)
+	}
+	return n
+}
+func (h *harness) sendAs(token string, cid uint64, client, body string) uint64 {
+	h.t.Helper()
+	return mid(h.call(token, "POST", fmt.Sprintf("/conversations/%d/messages", cid),
+		map[string]any{"kind": "text", "body": body, "client_id": client}, 201))
+}
+
+func TestDeferredDirectChatCreation(t *testing.T) {
+	h := setup(t)
+	// Opening a private chat with deferred=true persists nothing.
+	opened := object(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "bob", "deferred": true}, 200))
+	if opened["id"].(float64) != 0 || opened["deferred"] != true ||
+		opened["peer_username"] != "bob" || opened["title"] != "bob" ||
+		uint64(opened["peer_id"].(float64)) != h.users[2].ID {
+		t.Fatalf("deferred view wrong: %v", opened)
+	}
+	if n := h.count(&Conversation{}, ""); n != 0 {
+		t.Fatalf("deferred open persisted %d conversations", n)
+	}
+	if got := h.call(h.two, "GET", "/conversations", nil, 200); string(got) != "[]\n" {
+		t.Fatalf("peer list must be empty array, got %s", got)
+	}
+	if len(h.listChats(h.one)) != 0 {
+		t.Fatal("opener list must not contain the deferred chat")
+	}
+	// A failed first message must not create the chat either.
+	h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "bob", "kind": "text", "body": "  ", "client_id": "deferred-empty"}, 400)
+	h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "bob", "kind": "poll", "body": "؟", "options": []string{"a", "b"}, "client_id": "deferred-poll"}, 400)
+	h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "alice", "kind": "text", "body": "self", "client_id": "deferred-self"}, 403)
+	h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "nobody_here", "kind": "text", "body": "hi", "client_id": "deferred-none"}, 404)
+	if n := h.count(&Conversation{}, ""); n != 0 {
+		t.Fatalf("failed first messages persisted %d conversations", n)
+	}
+	// First successful message creates conversation + message together.
+	sent := object(h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "bob", "kind": "text", "body": "سلام باب", "client_id": "deferred-1"}, 201))
+	cid := uint64(sent["conversation_id"].(float64))
+	if cid == 0 || sent["body"] != "سلام باب" {
+		t.Fatalf("first direct message wrong: %v", sent)
+	}
+	if n := h.count(&Conversation{}, ""); n != 1 {
+		t.Fatalf("want 1 conversation, got %d", n)
+	}
+	if n := h.count(&Member{}, "conversation_id = ?", cid); n != 2 {
+		t.Fatalf("want 2 members, got %d", n)
+	}
+	if !containsID(chatIDs(h.listChats(h.one)), cid) || !containsID(chatIDs(h.listChats(h.two)), cid) {
+		t.Fatal("created direct chat must appear in both lists")
+	}
+	// Idempotent retry: same client_id, no duplicate chat or message.
+	retry := object(h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "@bob", "kind": "text", "body": "سلام باب", "client_id": "deferred-1"}, 200))
+	if uint64(retry["id"].(float64)) != uint64(sent["id"].(float64)) ||
+		uint64(retry["conversation_id"].(float64)) != cid {
+		t.Fatalf("retry must return the original message: %v", retry)
+	}
+	if h.count(&Conversation{}, "") != 1 || h.count(&Message{}, "") != 1 {
+		t.Fatal("retry duplicated the conversation or message")
+	}
+	// Deferred open now returns the real conversation.
+	again := object(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "bob", "deferred": true}, 200))
+	if uint64(again["id"].(float64)) != cid || again["deferred"] == true {
+		t.Fatalf("deferred open of existing chat wrong: %v", again)
+	}
+	// Blocked peer: neither deferred open nor first message creates.
+	h.call(h.one, "PUT", fmt.Sprintf("/blocks/%d", h.users[3].ID), nil, 200)
+	h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "carol", "deferred": true}, 403)
+	h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "carol", "kind": "text", "body": "hi", "client_id": "deferred-blocked"}, 403)
+	h.call(h.one, "DELETE", fmt.Sprintf("/blocks/%d", h.users[3].ID), nil, 200)
+	if n := h.count(&Conversation{}, ""); n != 1 {
+		t.Fatalf("blocked direct created a conversation: %d", n)
+	}
+	// Legacy clients (no deferred flag) still create immediately, but
+	// the empty direct chat stays out of both lists until a message.
+	legacy := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "carol"}, 201))
+	if containsID(chatIDs(h.listChats(h.one)), legacy) || containsID(chatIDs(h.listChats(h.three)), legacy) {
+		t.Fatal("empty legacy direct chat must not pollute lists")
+	}
+	h.sendAs(h.one, legacy, "legacy-first", "hi carol")
+	if !containsID(chatIDs(h.listChats(h.three)), legacy) {
+		t.Fatal("direct chat must appear after first message")
+	}
+	// Deferred is direct-only.
+	h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "g", "visibility": "private", "deferred": true}, 400)
+}
+
+func TestConversationListSortingPinnedAndPagination(t *testing.T) {
+	h := setup(t)
+	direct := uint64(object(h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "bob", "kind": "text", "body": "d1", "client_id": "sort-direct-1"}, 201))["conversation_id"].(float64))
+	group := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "گروه", "visibility": "private", "slug": "sort_group"}, 201))
+	channel := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "کانال", "visibility": "public", "slug": "sort_channel"}, 201))
+	emptyGroup := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "خالی", "visibility": "private", "slug": "sort_empty"}, 201))
+	emptyDirect := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "carol"}, 201))
+
+	h.sendAs(h.one, group, "sort-group-1", "g1")
+	h.sendAs(h.one, channel, "sort-channel-1", "c1")
+	// Latest activity first; empty group last; empty direct excluded.
+	want := []uint64{channel, group, direct, emptyGroup}
+	if got := chatIDs(h.listChats(h.one)); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("activity order: got %v want %v", got, want)
+	}
+	// New message bumps its chat to the top.
+	h.sendAs(h.two, direct, "sort-direct-2", "d2")
+	if got := chatIDs(h.listChats(h.one)); got[0] != direct {
+		t.Fatalf("new message must bump chat to top: %v", got)
+	}
+	// Pinned first even when another chat is more recent.
+	h.call(h.one, "PUT", fmt.Sprintf("/conversations/%d/pin", channel), map[string]bool{"pinned": true}, 200)
+	h.sendAs(h.one, group, "sort-group-2", "g2")
+	got := chatIDs(h.listChats(h.one))
+	if got[0] != channel || got[1] != group || got[2] != direct || got[3] != emptyGroup {
+		t.Fatalf("pinned-first order wrong: %v", got)
+	}
+	// Pinning the empty direct chat makes it appear (pinned section);
+	// unpinning hides it again.
+	h.call(h.one, "PUT", fmt.Sprintf("/conversations/%d/pin", emptyDirect), map[string]bool{"pinned": true}, 200)
+	if !containsID(chatIDs(h.listChats(h.one)), emptyDirect) {
+		t.Fatal("pinned empty direct chat must be listed")
+	}
+	h.call(h.one, "PUT", fmt.Sprintf("/conversations/%d/pin", emptyDirect), map[string]bool{"pinned": false}, 200)
+	if containsID(chatIDs(h.listChats(h.one)), emptyDirect) {
+		t.Fatal("unpinned empty direct chat must leave the list")
+	}
+	// Pagination with before=<last id of previous page> walks the
+	// activity order without repeats; pinned only on the first page.
+	var page1 []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET", "/conversations?limit=2", nil, 200), &page1)
+	ids1 := chatIDs(page1)
+	var page2 []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET", fmt.Sprintf("/conversations?limit=2&before=%d", ids1[len(ids1)-1]), nil, 200), &page2)
+	ids2 := chatIDs(page2)
+	all := append(ids1, ids2...)
+	if fmt.Sprint(all) != fmt.Sprint([]uint64{channel, group, direct, emptyGroup}) {
+		t.Fatalf("pagination order wrong: %v + %v", ids1, ids2)
+	}
+	// Clearing my history keeps the chat listed (activity remains)
+	// but drops my preview; the peer keeps theirs.
+	h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/clear", direct), nil, 200)
+	for _, c := range h.listChats(h.one) {
+		if uint64(c["id"].(float64)) == direct && c["last_message"] != nil {
+			t.Fatalf("cleared chat must have no preview for me: %v", c)
+		}
+	}
+	found := false
+	for _, c := range h.listChats(h.two) {
+		if uint64(c["id"].(float64)) == direct && c["last_message"] != nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("peer must keep the preview after my clear")
+	}
+}
+
+func TestForcedMembershipGroupsAndChannels(t *testing.T) {
+	h := setup(t)
+	channel := mid(h.call(h.owner, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "اجباری", "visibility": "public", "slug": "forced_ch"}, 201))
+	group := mid(h.call(h.owner, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "گروه اجباری", "visibility": "private", "slug": "forced_gr"}, 201))
+	// Only admins apply forced membership.
+	h.call(h.one, "POST", "/admin/forced-memberships", map[string]any{"conversation_id": channel}, 403)
+	// Applying joins every existing user.
+	applied := object(h.call(h.owner, "POST", "/admin/forced-memberships",
+		map[string]any{"conversation_id": channel}, 200))
+	if applied["forced"] != true || int64(applied["joined"].(float64)) != 3 {
+		t.Fatalf("apply must join the 3 non-member users: %v", applied)
+	}
+	for _, token := range []string{h.one, h.two, h.three} {
+		if !containsID(chatIDs(h.listChats(token)), channel) {
+			t.Fatal("forced channel must be in every existing user's list")
+		}
+	}
+	for _, c := range h.listChats(h.one) {
+		if uint64(c["id"].(float64)) == channel && c["forced"] != true {
+			t.Fatalf("list must flag forced=true: %v", c)
+		}
+	}
+	// Nobody can leave, and members cannot be removed.
+	body := h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d/members/%d", channel, h.users[1].ID), nil, 403)
+	if !bytes.Contains(body, []byte("اجباری")) {
+		t.Fatalf("leave error must be Persian: %s", body)
+	}
+	h.call(h.owner, "DELETE", fmt.Sprintf("/conversations/%d/members/%d", channel, h.users[2].ID), nil, 403)
+	if n := h.count(&Member{}, "conversation_id = ?", channel); n != 4 {
+		t.Fatalf("forced channel must keep all members, got %d", n)
+	}
+	// Bulk replace: force the group too.
+	replaced := object(h.call(h.owner, "PUT", "/admin/forced-memberships",
+		map[string]any{"conversation_ids": []uint64{channel, group}}, 200))
+	if int64(replaced["joined"].(float64)) != 3 {
+		t.Fatalf("group apply must join 3 users: %v", replaced)
+	}
+	h.call(h.two, "DELETE", fmt.Sprintf("/conversations/%d/members/%d", group, h.users[2].ID), nil, 403)
+	// New registrations auto-join all forced groups/channels.
+	reg := h.call("", "POST", "/auth/register",
+		map[string]string{"email": "new2@example.org", "username": "newuser2", "name": "New", "password": "long-password-123"}, 200)
+	newToken := stringField(reg, "token")
+	ids := chatIDs(h.listChats(newToken))
+	if !containsID(ids, channel) || !containsID(ids, group) {
+		t.Fatalf("new user must auto-join forced group+channel: %v", ids)
+	}
+	// Admin listing: forced list + candidate search with pagination.
+	var forcedList []map[string]any
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/forced-memberships?limit=1", nil, 200), &forcedList)
+	if len(forcedList) != 1 || forcedList[0]["forced"] != true {
+		t.Fatalf("forced list page wrong: %v", forcedList)
+	}
+	var forcedPage2 []map[string]any
+	_ = json.Unmarshal(h.call(h.owner, "GET",
+		fmt.Sprintf("/admin/forced-memberships?limit=1&before=%d", uint64(forcedList[0]["id"].(float64))), nil, 200), &forcedPage2)
+	if len(forcedPage2) != 1 || forcedPage2[0]["id"] == forcedList[0]["id"] {
+		t.Fatalf("forced list pagination wrong: %v", forcedPage2)
+	}
+	var candidates []map[string]any
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/conversations?kind=group&limit=100", nil, 200), &candidates)
+	foundForcedGroup := false
+	for _, c := range candidates {
+		if uint64(c["id"].(float64)) == group && c["forced"] == true && c["kind"] == "group" {
+			foundForcedGroup = true
+		}
+		if c["kind"] != "group" {
+			t.Fatalf("kind filter leaked %v", c)
+		}
+	}
+	if !foundForcedGroup {
+		t.Fatal("admin group search must flag the forced group")
+	}
+	h.call(h.owner, "GET", "/admin/conversations?kind=direct", nil, 400)
+	// Cancelling lifts the restriction without kicking anyone.
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/forced-memberships/%d", group), nil, 200)
+	if !containsID(chatIDs(h.listChats(h.one)), group) {
+		t.Fatal("cancel must not kick members")
+	}
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d/members/%d", group, h.users[1].ID), nil, 200)
+	// Legacy single-channel endpoints still work and re-join leavers.
+	legacy := object(h.call(h.owner, "GET", "/admin/forced-channel", nil, 200))
+	if uint64(legacy["conversation_id"].(float64)) != channel {
+		t.Fatalf("legacy forced-channel must report the channel: %v", legacy)
+	}
+	h.call(h.owner, "PUT", "/admin/forced-channel", map[string]any{"conversation_id": 0}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d/members/%d", channel, h.users[1].ID), nil, 200)
+	h.call(h.owner, "PUT", "/admin/forced-channel", map[string]any{"conversation_id": channel}, 200)
+	if !containsID(chatIDs(h.listChats(h.one)), channel) {
+		t.Fatal("re-applying forced channel must re-join the leaver")
+	}
+	// Direct chats and missing conversations cannot be forced.
+	direct := h.direct()
+	h.call(h.owner, "POST", "/admin/forced-memberships", map[string]any{"conversation_id": direct}, 400)
+	h.call(h.owner, "POST", "/admin/forced-memberships", map[string]any{"conversation_id": 99999}, 404)
+	// A non-admin owner cannot delete a forced conversation.
+	mine := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "مال من", "visibility": "public", "slug": "forced_mine"}, 201))
+	h.call(h.owner, "POST", "/admin/forced-memberships", map[string]any{"conversation_id": mine}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d", mine), nil, 403)
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/forced-memberships/%d", mine), nil, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d", mine), nil, 200)
+	// Replace with empty set clears everything.
+	h.call(h.owner, "PUT", "/admin/forced-memberships", map[string]any{"conversation_ids": []uint64{}}, 200)
+	if n := h.count(&ForcedMembership{}, ""); n != 0 {
+		t.Fatalf("replace with [] must clear forced set, %d left", n)
+	}
+}
+
+func TestDeadDirectChatCleanup(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	h.send(cid, "dead-msg-1", "hello")
+	// One side deletes: chat and history survive for the peer.
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d?scope=self", cid), nil, 200)
+	if h.count(&Conversation{}, "id = ?", cid) != 1 ||
+		!containsID(chatIDs(h.listChats(h.two)), cid) {
+		t.Fatal("one-sided delete must keep the chat for the peer")
+	}
+	// Both sides delete: hard-deleted with messages and members.
+	h.call(h.two, "DELETE", fmt.Sprintf("/conversations/%d?scope=self", cid), nil, 200)
+	if h.count(&Conversation{}, "id = ?", cid) != 0 ||
+		h.count(&Message{}, "conversation_id = ?", cid) != 0 ||
+		h.count(&Member{}, "conversation_id = ?", cid) != 0 {
+		t.Fatal("both-deleted direct chat must be hard-deleted")
+	}
+	// Reopening starts fresh: deferred again, then a new conversation.
+	opened := object(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "bob", "deferred": true}, 200))
+	if opened["id"].(float64) != 0 {
+		t.Fatalf("purged chat must reopen as deferred: %v", opened)
+	}
+	sent := object(h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "bob", "kind": "text", "body": "again", "client_id": "dead-msg-2"}, 201))
+	if uint64(sent["conversation_id"].(float64)) == cid {
+		t.Fatal("recreated direct chat must be a new conversation")
+	}
+	// Both sides clear: also hard-deleted.
+	carol := uint64(object(h.call(h.one, "POST", "/conversations/direct/messages",
+		map[string]any{"identity": "carol", "kind": "text", "body": "hi", "client_id": "dead-msg-3"}, 201))["conversation_id"].(float64))
+	h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/clear", carol), nil, 200)
+	if h.count(&Conversation{}, "id = ?", carol) != 1 {
+		t.Fatal("one-sided clear must keep the chat")
+	}
+	h.call(h.three, "POST", fmt.Sprintf("/conversations/%d/clear", carol), nil, 200)
+	if h.count(&Conversation{}, "id = ?", carol) != 0 {
+		t.Fatal("both-cleared direct chat must be hard-deleted")
+	}
+	// A group both sides clear is never purged.
+	group := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "g", "visibility": "private", "slug": "dead_group"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "dead_group"}, 404) // private
+	h.sendAs(h.one, group, "dead-group-1", "g1")
+	h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/clear", group), nil, 200)
+	if h.count(&Conversation{}, "id = ?", group) != 1 {
+		t.Fatal("group must survive clearing")
+	}
+	// Periodic/startup cleanup: both-deleted empty and orphaned empty
+	// direct chats go; untouched empty and still-visible ones stay.
+	empty := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "carol"}, 201))
+	if _, e := h.a.cleanupDeadDirectChats(); e != nil {
+		t.Fatal(e)
+	}
+	if h.count(&Conversation{}, "id = ?", empty) != 1 {
+		t.Fatal("untouched empty direct chat must survive periodic cleanup")
+	}
+	h.a.DB.Model(&Member{}).Where("conversation_id = ?", empty).Update("hidden_chat", true)
+	if _, e := h.a.cleanupDeadDirectChats(); e != nil {
+		t.Fatal(e)
+	}
+	if h.count(&Conversation{}, "id = ?", empty) != 0 {
+		t.Fatal("both-deleted empty direct chat must be cleaned up")
+	}
+	orphan := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "direct", "identity": "carol"}, 201))
+	h.a.DB.Delete(&Member{}, "conversation_id = ? AND user_id = ?", orphan, h.users[3].ID)
+	if _, e := h.a.cleanupDeadDirectChats(); e != nil {
+		t.Fatal(e)
+	}
+	if h.count(&Conversation{}, "id = ?", orphan) != 0 {
+		t.Fatal("orphaned empty direct chat must be cleaned up")
+	}
+	// Both hidden but history still visible to a side: keep.
+	live := uint64(sent["conversation_id"].(float64))
+	h.a.DB.Model(&Member{}).Where("conversation_id = ?", live).Update("hidden_chat", true)
+	if _, e := h.a.cleanupDeadDirectChats(); e != nil {
+		t.Fatal(e)
+	}
+	if h.count(&Conversation{}, "id = ?", live) != 1 {
+		t.Fatal("direct chat with visible history must survive cleanup")
+	}
+}
+
+func TestReactionToggleAndNotifications(t *testing.T) {
+	h := setup(t)
+	cid := h.direct()
+	msg := h.send(cid, "react-notice-1", "سلام")
+	react := func(token string, mid uint64, emoji string, status int) map[string]any {
+		return object(h.call(token, "PUT", fmt.Sprintf("/messages/%d/reaction", mid),
+			map[string]string{"emoji": emoji}, status))
+	}
+	unseen := func(token string) []map[string]any {
+		var ns []map[string]any
+		_ = json.Unmarshal(h.call(token, "GET", "/reaction-notifications?unseen=true", nil, 200), &ns)
+		return ns
+	}
+	// Bob reacts to Alice's message: Alice gets an unseen notification.
+	if r := react(h.two, msg, "❤️", 200); r["emoji"] != "❤️" || r["removed"] != false {
+		t.Fatalf("react response wrong: %v", r)
+	}
+	ns := unseen(h.one)
+	if len(ns) != 1 || ns[0]["emoji"] != "❤️" ||
+		uint64(ns[0]["message_id"].(float64)) != msg ||
+		uint64(ns[0]["conversation_id"].(float64)) != cid ||
+		uint64(ns[0]["reactor_id"].(float64)) != h.users[2].ID ||
+		!strings.Contains(ns[0]["text"].(string), "واکنش") {
+		t.Fatalf("reaction notification wrong: %v", ns)
+	}
+	noticeID := uint64(ns[0]["id"].(float64))
+	for _, c := range h.listChats(h.one) {
+		if uint64(c["id"].(float64)) == cid {
+			latest, _ := c["latest_reaction"].(map[string]any)
+			if int64(c["reaction_unread_count"].(float64)) != 1 || latest == nil ||
+				latest["emoji"] != "❤️" || uint64(latest["message_id"].(float64)) != msg {
+				t.Fatalf("chat list reaction fields wrong: %v", c)
+			}
+		}
+	}
+	if len(unseen(h.two)) != 0 {
+		t.Fatal("reactor must not be notified about their own reaction")
+	}
+	// Own reaction never notifies me.
+	react(h.one, msg, "🔥", 200)
+	if len(unseen(h.one)) != 1 || len(unseen(h.two)) != 0 {
+		t.Fatal("own reaction must not create a notification")
+	}
+	// Tapping the same chip again toggles off and clears the unseen.
+	if r := react(h.two, msg, "❤️", 200); r["removed"] != true || r["emoji"] != "" {
+		t.Fatalf("toggle-off response wrong: %v", r)
+	}
+	if len(unseen(h.one)) != 0 || h.count(&ReactionNotification{}, "") != 0 {
+		t.Fatal("removing the reaction must clear its notification")
+	}
+	// Re-react, mark seen by conversation, then change emoji: the same
+	// row becomes unseen again.
+	react(h.two, msg, "👍", 200)
+	noticeID = uint64(unseen(h.one)[0]["id"].(float64))
+	seen := object(h.call(h.one, "POST", "/reaction-notifications/seen",
+		map[string]any{"conversation_id": cid}, 200))
+	if int64(seen["seen"].(float64)) != 1 || len(unseen(h.one)) != 0 {
+		t.Fatalf("mark seen by conversation failed: %v", seen)
+	}
+	react(h.two, msg, "🔥", 200)
+	ns = unseen(h.one)
+	if len(ns) != 1 || ns[0]["emoji"] != "🔥" || uint64(ns[0]["id"].(float64)) != noticeID {
+		t.Fatalf("changed emoji must refresh the notification unseen: %v", ns)
+	}
+	if n := h.count(&ReactionNotification{}, ""); n != 1 {
+		t.Fatalf("one row per (message, reactor), got %d", n)
+	}
+	// Someone else cannot mark my notifications seen.
+	other := object(h.call(h.three, "POST", "/reaction-notifications/seen",
+		map[string]any{"all": true}, 200))
+	if int64(other["seen"].(float64)) != 0 || len(unseen(h.one)) != 1 {
+		t.Fatal("mark-seen must only affect my own notifications")
+	}
+	// Single-item seen route, then toggle off deletes the row.
+	h.call(h.one, "PUT", fmt.Sprintf("/reaction-notifications/%d/seen", uint64(ns[0]["id"].(float64))), nil, 200)
+	if len(unseen(h.one)) != 0 {
+		t.Fatal("single mark-seen failed")
+	}
+	react(h.two, msg, "🔥", 200)
+	var all []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET", "/reaction-notifications", nil, 200), &all)
+	if len(all) != 0 {
+		t.Fatalf("toggle-off must delete the notification row: %v", all)
+	}
+	// Removing a reaction that is no longer allowed still works.
+	ch := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "ری‌اکشن", "visibility": "public", "slug": "react_toggle"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "react_toggle"}, 200)
+	post := h.sendAs(h.one, ch, "react-toggle-post", "x")
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", ch),
+		map[string]any{"allowed_reactions": []string{"🔥"}}, 200)
+	react(h.two, post, "🔥", 200)
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", ch),
+		map[string]any{"allowed_reactions": []string{"👍"}}, 200)
+	if r := react(h.two, post, "🔥", 200); r["removed"] != true {
+		t.Fatalf("toggle-off of disallowed emoji must succeed: %v", r)
+	}
+	react(h.two, post, "🔥", 403)
+}
+
+func (h *harness) watch(uid uint64) chan []byte {
+	h.t.Helper()
+	ch := make(chan []byte, 32)
+	h.a.Hub.mu.Lock()
+	if h.a.Hub.users[uid] == nil {
+		h.a.Hub.users[uid] = map[*socketClient]bool{}
+	}
+	h.a.Hub.users[uid][&socketClient{send: ch, ctx: context.Background(), cancel: func() {}}] = true
+	h.a.Hub.mu.Unlock()
+	return ch
+}
+func drainEvents(ch chan []byte) []map[string]any {
+	var out []map[string]any
+	for {
+		select {
+		case b := <-ch:
+			out = append(out, object(b))
+		default:
+			return out
+		}
+	}
+}
+
+func TestViewsAndSeenRealtimeBroadcast(t *testing.T) {
+	h := setup(t)
+	ch := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "کانال", "visibility": "public", "slug": "views_rt"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "views_rt"}, 200)
+	p1 := h.sendAs(h.one, ch, "views-rt-1", "one")
+	p2 := h.sendAs(h.one, ch, "views-rt-2", "two")
+	events := h.watch(h.users[1].ID)
+	// Bob's first read creates views and broadcasts one batched event.
+	h.call(h.two, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	got := drainEvents(events)
+	if len(got) != 1 || got[0]["type"] != "message.views.updated" ||
+		uint64(got[0]["conversation_id"].(float64)) != ch {
+		t.Fatalf("views broadcast wrong: %v", got)
+	}
+	items, _ := got[0]["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("views event must batch both posts: %v", got[0])
+	}
+	seenIDs := map[uint64]bool{}
+	for _, item := range items {
+		m := item.(map[string]any)
+		seenIDs[uint64(m["message_id"].(float64))] = true
+		if int64(m["views"].(float64)) != 1 {
+			t.Fatalf("view count must be 1: %v", m)
+		}
+	}
+	if !seenIDs[p1] || !seenIDs[p2] {
+		t.Fatalf("views event missing posts: %v", items)
+	}
+	// Re-reading creates no new views and no event; the sender's own
+	// read never counts either.
+	h.call(h.two, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	h.call(h.one, "GET", fmt.Sprintf("/conversations/%d/messages", ch), nil, 200)
+	if got := drainEvents(events); len(got) != 0 {
+		t.Fatalf("no new views must mean no event: %v", got)
+	}
+	// Seen counts broadcast on mark-read, only when the cursor moves.
+	cid := h.direct()
+	msg := h.send(cid, "seen-rt-1", "hi")
+	drainEvents(events)
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", cid), map[string]any{"message_id": msg}, 200)
+	got = drainEvents(events)
+	if len(got) != 1 || got[0]["type"] != "message.read" ||
+		int64(got[0]["seen_count"].(float64)) != 1 ||
+		uint64(got[0]["message_id"].(float64)) != msg {
+		t.Fatalf("seen broadcast wrong: %v", got)
+	}
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", cid), map[string]any{"message_id": msg}, 200)
+	if got := drainEvents(events); len(got) != 0 {
+		t.Fatalf("unchanged read cursor must not rebroadcast: %v", got)
+	}
+	// Group seen count grows per reader.
+	group := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "g", "visibility": "public", "slug": "seen_rt"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "seen_rt"}, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "seen_rt"}, 200)
+	gmsg := h.sendAs(h.one, group, "seen-rt-group", "hello group")
+	drainEvents(events)
+	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", group), map[string]any{"message_id": gmsg}, 200)
+	h.call(h.three, "POST", fmt.Sprintf("/conversations/%d/read", group), map[string]any{"message_id": gmsg}, 200)
+	got = drainEvents(events)
+	if len(got) != 2 || int64(got[0]["seen_count"].(float64)) != 1 ||
+		int64(got[1]["seen_count"].(float64)) != 2 {
+		t.Fatalf("group seen counts must grow 1 then 2: %v", got)
+	}
+}
+
+func TestCleanupExemptConversation(t *testing.T) {
+	h := setup(t)
+	exempt := mid(h.call(h.owner, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "اطلاعیه", "visibility": "public", "slug": "announce_ch"}, 201))
+	normal := mid(h.call(h.owner, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "عادی", "visibility": "public", "slug": "normal_ch"}, 201))
+	// Only retention/settings admins can exempt; listing is admin-only.
+	h.call(h.one, "PATCH", fmt.Sprintf("/admin/conversations/%d", exempt),
+		map[string]any{"cleanup_exempt": true}, 403)
+	updated := object(h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", exempt),
+		map[string]any{"cleanup_exempt": true}, 200))
+	if updated["cleanup_exempt"] != true {
+		t.Fatalf("cleanup_exempt must be set: %v", updated)
+	}
+	h.call(h.one, "GET", "/admin/cleanup-exempt", nil, 403)
+	var listed []map[string]any
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/cleanup-exempt", nil, 200), &listed)
+	if len(listed) != 1 || uint64(listed[0]["id"].(float64)) != exempt {
+		t.Fatalf("cleanup-exempt list wrong: %v", listed)
+	}
+	var filtered []map[string]any
+	_ = json.Unmarshal(h.call(h.owner, "GET", "/admin/conversations?cleanup_exempt=true", nil, 200), &filtered)
+	if len(filtered) != 1 || uint64(filtered[0]["id"].(float64)) != exempt {
+		t.Fatalf("admin search cleanup_exempt filter wrong: %v", filtered)
+	}
+	// Old message + file in each channel.
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	mediaIDs := map[uint64]uint64{}
+	for _, cid := range []uint64{exempt, normal} {
+		msg := h.sendAs(h.owner, cid, fmt.Sprintf("exempt-msg-%d", cid), "old post")
+		f := Media{OwnerID: h.users[0].ID, Kind: "image", Purpose: "attachment",
+			Name: "old.png", MIME: "image/png", Path: "old.png", Size: 3, CreatedAt: old}
+		if e := h.a.DB.Create(&f).Error; e != nil {
+			t.Fatal(e)
+		}
+		if e := h.a.DB.Create(&Attachment{MessageID: msg, MediaID: f.ID}).Error; e != nil {
+			t.Fatal(e)
+		}
+		h.a.DB.Model(&Message{}).Where("id = ?", msg).Update("created_at", old)
+		mediaIDs[cid] = f.ID
+	}
+	// Dry run counts only the non-exempt message/file.
+	dry, e := h.a.Prune(1, "both", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if dry.Messages != 1 || dry.Files != 1 {
+		t.Fatalf("dry prune must skip exempt conversation: %+v", dry)
+	}
+	if _, e := h.a.Prune(1, "both", false); e != nil {
+		t.Fatal(e)
+	}
+	if n := h.count(&Message{}, "conversation_id = ?", exempt); n != 1 {
+		t.Fatal("exempt channel message must survive cleanup")
+	}
+	if n := h.count(&Message{}, "conversation_id = ?", normal); n != 0 {
+		t.Fatal("normal channel old message must be cleaned")
+	}
+	var f Media
+	if e := h.a.DB.First(&f, mediaIDs[exempt]).Error; e != nil || f.Removed {
+		t.Fatalf("exempt channel file must survive cleanup: %+v %v", f, e)
+	}
+	if n := h.count(&Media{}, "id = ? AND removed = ?", mediaIDs[normal], false); n != 0 {
+		t.Fatal("normal channel old file must be cleaned")
+	}
+	// Un-exempting makes the next cleanup take it.
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", exempt),
+		map[string]any{"cleanup_exempt": false}, 200)
+	if _, e := h.a.Prune(1, "both", false); e != nil {
+		t.Fatal(e)
+	}
+	if n := h.count(&Message{}, "conversation_id = ?", exempt); n != 0 {
+		t.Fatal("un-exempted channel message must be cleaned")
+	}
+}
+
+func TestSharedIdentityNamespace(t *testing.T) {
+	h := setup(t)
+	// A group/channel slug cannot reuse an account username
+	// (case-insensitive), including my own.
+	h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "channel", "title": "x", "visibility": "public", "slug": "ALICE"}, 409)
+	h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "group", "title": "x", "visibility": "private", "slug": "bob"}, 409)
+	channel := mid(h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "channel", "title": "اخبار", "visibility": "public", "slug": "news_ch"}, 201))
+	// Registration cannot reuse a group/channel slug or a username.
+	h.call("", "POST", "/auth/register", map[string]string{
+		"email": "n1@example.org", "username": "News_Ch", "name": "N", "password": "long-password-123"}, 409)
+	h.call("", "POST", "/auth/register", map[string]string{
+		"email": "n2@example.org", "username": "alice", "name": "N", "password": "long-password-123"}, 409)
+	// Availability is consistent across namespaces.
+	for _, path := range []string{
+		"/availability?kind=user&value=news_ch",
+		"/availability?kind=conversation&value=alice",
+		"/availability?kind=user&value=ALICE",
+	} {
+		got := object(h.call("", "GET", path, nil, 200))
+		if got["available"] != false {
+			t.Fatalf("%s must be unavailable: %v", path, got)
+		}
+	}
+	if got := object(h.call("", "GET", "/availability?kind=user&value=free_name", nil, 200)); got["available"] != true {
+		t.Fatalf("free name must be available: %v", got)
+	}
+	if got := object(h.call("", "GET", "/availability?kind=user&value=news_ch", nil, 200)); got["taken_by"] != "conversation" {
+		t.Fatalf("taken_by must name the namespace: %v", got)
+	}
+	// Username change cannot take a slug; slug change cannot take a
+	// username. Keeping my own name (any case) is fine.
+	h.call(h.one, "PATCH", "/me", map[string]any{"username": "news_ch"}, 409)
+	h.call(h.one, "PATCH", "/me", map[string]any{"username": "ALICE"}, 200)
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", channel),
+		map[string]any{"slug": "bob"}, 409)
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", channel),
+		map[string]any{"slug": "NEWS_CH"}, 200)
+	// Admin username change is bound by the same namespace.
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", h.users[2].ID),
+		map[string]any{"username": "news_ch"}, 409)
+	// Renaming frees the old name for the other namespace.
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", channel),
+		map[string]any{"slug": "daily_news"}, 200)
+	h.call("", "POST", "/auth/register", map[string]string{
+		"email": "n3@example.org", "username": "news_ch", "name": "N", "password": "long-password-123"}, 200)
+	// Deleting the channel frees its slug.
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d", channel), nil, 200)
+	h.call(h.two, "POST", "/conversations", map[string]any{
+		"kind": "group", "title": "g", "visibility": "private", "slug": "daily_news"}, 201)
+	// Legacy duplicate (user + slug created before reservations):
+	// migration keeps both, blocks new uses, reports availability off.
+	legacyUser := User{Email: "legacy@example.org", Username: "legacy_name", Name: "L",
+		RoleID: 2, Password: hashPassword("long-password-123"), AllowInvites: true}
+	if e := h.a.DB.Create(&legacyUser).Error; e != nil {
+		t.Fatal(e)
+	}
+	slug := "legacy_name"
+	legacyConv := Conversation{Kind: "channel", Visibility: "public", Title: "legacy",
+		Slug: &slug, OwnerID: legacyUser.ID}
+	if e := h.a.DB.Create(&legacyConv).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.a.DB.Exec("DELETE FROM identity_names")
+	if e := h.a.Migrate(); e != nil {
+		t.Fatal(e)
+	}
+	if h.count(&User{}, "id = ?", legacyUser.ID) != 1 ||
+		h.count(&Conversation{}, "id = ?", legacyConv.ID) != 1 {
+		t.Fatal("legacy duplicates must be kept, not deleted")
+	}
+	if n := h.count(&IdentityName{}, "name = ?", "legacy_name"); n != 1 {
+		t.Fatalf("exactly one reservation must win, got %d", n)
+	}
+	if got := object(h.call("", "GET", "/availability?kind=user&value=legacy_name", nil, 200)); got["available"] != false {
+		t.Fatalf("legacy duplicate name must be unavailable: %v", got)
+	}
+	h.call("", "POST", "/auth/register", map[string]string{
+		"email": "n4@example.org", "username": "legacy_name", "name": "N", "password": "long-password-123"}, 409)
+	h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "group", "title": "g", "visibility": "private", "slug": "legacy_name"}, 409)
+}
+
+func TestDeleteGroupChannelByManagerPurgesEverything(t *testing.T) {
+	h := setup(t)
+	channel := mid(h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "channel", "title": "حذف‌شدنی", "visibility": "public", "slug": "delete_me_ch"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "delete_me_ch"}, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "delete_me_ch"}, 200)
+	msg := h.sendAs(h.one, channel, "delete-me-msg", "post")
+	// Local stored file attached to the post, plus a second file that
+	// is also forwarded into a direct chat (must survive).
+	mkMedia := func(name string) Media {
+		f := Media{OwnerID: h.users[1].ID, Kind: "image", Purpose: "attachment",
+			Name: name, MIME: "image/png", Path: name, Size: 3}
+		if e := h.a.DB.Create(&f).Error; e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(filepath.Join(h.a.Config.Storage, name), []byte("png"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		return f
+	}
+	own := mkMedia("delete-me-own.png")
+	shared := mkMedia("delete-me-shared.png")
+	for _, f := range []Media{own, shared} {
+		if e := h.a.DB.Create(&Attachment{MessageID: msg, MediaID: f.ID}).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	direct := h.direct()
+	dmsg := h.send(direct, "delete-me-direct", "keep me")
+	if e := h.a.DB.Create(&Attachment{MessageID: dmsg, MediaID: shared.ID}).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.call(h.two, "PUT", fmt.Sprintf("/messages/%d/reaction", msg), map[string]string{"emoji": "❤️"}, 200)
+	h.call(h.one, "PUT", fmt.Sprintf("/messages/%d/pin", msg), map[string]bool{"pinned": true}, 200)
+	if n := h.count(&Notification{}, "conversation_id = ?", channel); n == 0 {
+		t.Fatal("expected notifications before delete")
+	}
+	// Cleanup-exempt does not protect against explicit delete.
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", channel),
+		map[string]any{"cleanup_exempt": true}, 200)
+	// Plain member cannot delete; a manager (manage_admins) can.
+	h.call(h.two, "DELETE", fmt.Sprintf("/conversations/%d", channel), nil, 403)
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d/members/%d", channel, h.users[2].ID),
+		map[string]any{"permissions": map[string]bool{"manage_admins": true}}, 200)
+	events := h.watch(h.users[3].ID)
+	deleted := object(h.call(h.two, "DELETE", fmt.Sprintf("/conversations/%d", channel), nil, 200))
+	if deleted["deleted"] != true {
+		t.Fatalf("delete response wrong: %v", deleted)
+	}
+	// Everything is gone from the DB.
+	for model, where := range map[any]string{
+		&Conversation{}: "id = ?", &Message{}: "conversation_id = ?",
+		&Member{}: "conversation_id = ?", &Pin{}: "conversation_id = ?",
+		&Notification{}: "conversation_id = ?", &Reaction{}: "message_id = ?",
+		&ReactionNotification{}: "conversation_id = ?",
+	} {
+		arg := channel
+		if where == "message_id = ?" {
+			arg = msg
+		}
+		if n := h.count(model, where, arg); n != 0 {
+			t.Fatalf("%T rows remain after delete: %d", model, n)
+		}
+	}
+	if n := h.count(&IdentityName{}, "name = ?", "delete_me_ch"); n != 0 {
+		t.Fatal("slug reservation must be released")
+	}
+	// Own file deleted from storage + DB; shared file kept.
+	if _, e := os.Stat(filepath.Join(h.a.Config.Storage, own.Path)); !os.IsNotExist(e) {
+		t.Fatalf("channel file must be deleted from storage: %v", e)
+	}
+	if n := h.count(&Media{}, "id = ?", own.ID); n != 0 {
+		t.Fatal("channel media row must be deleted")
+	}
+	if _, e := os.Stat(filepath.Join(h.a.Config.Storage, shared.Path)); e != nil {
+		t.Fatalf("forward-shared file must survive: %v", e)
+	}
+	if n := h.count(&Media{}, "id = ?", shared.ID); n != 1 {
+		t.Fatal("forward-shared media row must survive")
+	}
+	// Members are notified in realtime.
+	got := drainEvents(events)
+	found := false
+	for _, ev := range got {
+		if ev["type"] == "conversation.deleted" &&
+			uint64(ev["conversation_id"].(float64)) == channel &&
+			uint64(ev["deleted_by"].(float64)) == h.users[2].ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("members must get conversation.deleted: %v", got)
+	}
+	// The freed slug can be reused; direct chats cannot be deleted
+	// this way.
+	h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "group", "title": "g", "visibility": "private", "slug": "delete_me_ch"}, 201)
+	h.call(h.one, "DELETE", fmt.Sprintf("/conversations/%d", direct), nil, 403)
+}
+
+func TestReactionAndStoryViewersPagination(t *testing.T) {
+	h := setup(t)
+	group := mid(h.call(h.one, "POST", "/conversations", map[string]any{
+		"kind": "group", "title": "g", "visibility": "public", "slug": "react_viewers"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "react_viewers"}, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "react_viewers"}, 200)
+	h.call(h.owner, "POST", "/conversations/join", map[string]string{"slug": "react_viewers"}, 200)
+	msg := h.sendAs(h.one, group, "react-viewers-msg", "hello")
+	for token, emoji := range map[string]string{h.two: "❤️", h.three: "👍", h.owner: "❤️"} {
+		h.call(token, "PUT", fmt.Sprintf("/messages/%d/reaction", msg),
+			map[string]string{"emoji": emoji}, 200)
+	}
+	page := func(path string) []map[string]any {
+		var out []map[string]any
+		_ = json.Unmarshal(h.call(h.one, "GET", path, nil, 200), &out)
+		return out
+	}
+	first := page(fmt.Sprintf("/messages/%d/reactions?limit=2", msg))
+	if len(first) != 2 {
+		t.Fatalf("first reaction page wrong: %v", first)
+	}
+	// Profile fields ride along.
+	user, _ := first[0]["user"].(map[string]any)
+	if user == nil || user["username"] == nil || user["name"] == nil ||
+		first[0]["emoji"] == nil || uint64(first[0]["message_id"].(float64)) != msg {
+		t.Fatalf("reaction viewer entry wrong: %v", first[0])
+	}
+	after := uint64(first[1]["user_id"].(float64))
+	second := page(fmt.Sprintf("/messages/%d/reactions?limit=2&after=%d", msg, after))
+	if len(second) != 1 || uint64(second[0]["user_id"].(float64)) <= after {
+		t.Fatalf("second reaction page wrong: %v", second)
+	}
+	hearts := page(fmt.Sprintf("/messages/%d/reactions?emoji=%s", msg, "❤️"))
+	if len(hearts) != 2 {
+		t.Fatalf("emoji filter wrong: %v", hearts)
+	}
+	for _, entry := range hearts {
+		if entry["emoji"] != "❤️" {
+			t.Fatalf("emoji filter leaked: %v", entry)
+		}
+	}
+	// Non-members cannot list reaction viewers.
+	reg := h.call("", "POST", "/auth/register", map[string]string{
+		"email": "outsider@example.org", "username": "outsider", "name": "O",
+		"password": "long-password-123"}, 200)
+	h.call(stringField(reg, "token"), "GET", fmt.Sprintf("/messages/%d/reactions", msg), nil, 404)
+	// Story viewers: paginated with profile fields + viewed_at.
+	story := mid(h.call(h.one, "POST", "/stories",
+		map[string]any{"media_id": 0, "caption": "hi", "audience": "public"}, 201))
+	h.call(h.two, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
+	h.call(h.three, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
+	var viewers []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET",
+		fmt.Sprintf("/stories/%d/viewers?limit=1", story), nil, 200), &viewers)
+	if len(viewers) != 1 || viewers[0]["username"] == nil ||
+		viewers[0]["viewed_at"] == nil ||
+		uint64(viewers[0]["story_id"].(float64)) != story {
+		t.Fatalf("story viewers page wrong: %v", viewers)
+	}
+	var viewers2 []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET", fmt.Sprintf(
+		"/stories/%d/viewers?limit=1&after=%d", story, uint64(viewers[0]["id"].(float64))), nil, 200), &viewers2)
+	if len(viewers2) != 1 || viewers2[0]["id"] == viewers[0]["id"] {
+		t.Fatalf("story viewers pagination wrong: %v", viewers2)
+	}
+	h.call(h.two, "GET", fmt.Sprintf("/stories/%d/viewers", story), nil, 403)
+}
+
+func TestRemovedMemberIsBannedUntilUnbanned(t *testing.T) {
+	h := setup(t)
+	alice, bob, carol := h.users[1], h.users[2], h.users[3]
+	searchIDs := func(token, q string) []uint64 {
+		var cs []map[string]any
+		_ = json.Unmarshal(h.call(token, "GET", "/search?q="+q+"&limit=100", nil, 200), &cs)
+		return chatIDs(cs)
+	}
+	exploreIDs := func(token string) []uint64 {
+		var cs []map[string]any
+		_ = json.Unmarshal(h.call(token, "GET", "/explore?limit=100", nil, 200), &cs)
+		return chatIDs(cs)
+	}
+	banUserIDs := func(token, path string) []uint64 {
+		var entries []map[string]any
+		_ = json.Unmarshal(h.call(token, "GET", path, nil, 200), &entries)
+		ids := make([]uint64, 0, len(entries))
+		for _, e := range entries {
+			ids = append(ids, uint64(e["user"].(map[string]any)["id"].(float64)))
+		}
+		return ids
+	}
+
+	group := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "BanGroupXYZ", "visibility": "public", "slug": "ban_group"}, 201))
+	path := fmt.Sprintf("/conversations/%d", group)
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", group), map[string]any{"explore": true}, 200)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	h.sendAs(h.two, group, "ban-msg-1", "before ban")
+	if !containsID(searchIDs(h.two, "bangroupxyz"), group) || !containsID(exploreIDs(h.two), group) {
+		t.Fatal("member must find the public group in search and explore before removal")
+	}
+	// A plain member cannot remove (or ban) anyone.
+	h.call(h.three, "DELETE", fmt.Sprintf("%s/members/%d", path, bob.ID), nil, 403)
+	if n := h.count(&ConversationBan{}, "conversation_id = ?", group); n != 0 {
+		t.Fatalf("failed removal must not ban, got %d bans", n)
+	}
+	// A manager with remove_members removes bob onto the ban list.
+	h.call(h.one, "PATCH", fmt.Sprintf("%s/members/%d", path, carol.ID),
+		map[string]any{"permissions": map[string]bool{"remove_members": true}}, 200)
+	removed := object(h.call(h.three, "DELETE", fmt.Sprintf("%s/members/%d", path, bob.ID), nil, 200))
+	if removed["banned"] != true {
+		t.Fatalf("manager removal must report banned=true: %v", removed)
+	}
+	var ban ConversationBan
+	if e := h.a.DB.Where("conversation_id = ? AND user_id = ?", group, bob.ID).First(&ban).Error; e != nil || ban.BannedBy != carol.ID {
+		t.Fatalf("ban row wrong: %+v err=%v", ban, e)
+	}
+	// Banned: details, history, sending, chat list, search, explore,
+	// join and invite are all closed/hidden; others still find it.
+	h.call(h.two, "GET", path, nil, 404)
+	h.call(h.two, "GET", path+"/messages", nil, 404)
+	h.call(h.two, "POST", path+"/messages",
+		map[string]any{"kind": "text", "body": "still here?", "client_id": "ban-msg-2"}, 404)
+	if containsID(chatIDs(h.listChats(h.two)), group) ||
+		containsID(searchIDs(h.two, "bangroupxyz"), group) ||
+		containsID(exploreIDs(h.two), group) {
+		t.Fatal("banned user must not find the group in list, search or explore")
+	}
+	if !containsID(searchIDs(h.one, "bangroupxyz"), group) || !containsID(exploreIDs(h.one), group) {
+		t.Fatal("non-banned users must still find the group")
+	}
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 404)
+	h.call(h.one, "POST", path+"/invite", map[string]string{"identity": "bob"}, 403)
+	// Even a stray member row must not reopen it for the banned user,
+	// nor list them as a member.
+	if e := h.a.DB.Create(&Member{ConversationID: group, UserID: bob.ID, Permissions: "{}"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	h.call(h.two, "GET", path, nil, 404)
+	h.call(h.two, "POST", path+"/messages",
+		map[string]any{"kind": "text", "body": "sneak", "client_id": "ban-msg-3"}, 404)
+	if containsID(chatIDs(h.listChats(h.two)), group) {
+		t.Fatal("banned user with a stray member row must not list the group")
+	}
+	var memberEntries []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET", path+"/members?limit=100", nil, 200), &memberEntries)
+	for _, e := range memberEntries {
+		if uint64(e["member"].(map[string]any)["user_id"].(float64)) == bob.ID {
+			t.Fatal("banned user must not appear in the member list")
+		}
+	}
+	h.a.DB.Delete(&Member{}, "conversation_id = ? AND user_id = ?", group, bob.ID)
+	// Ban list: manager and global admin (non-member) can read it,
+	// the banned outsider cannot.
+	h.call(h.two, "GET", path+"/bans", nil, 404)
+	if ids := banUserIDs(h.three, path+"/bans"); fmt.Sprint(ids) != fmt.Sprint([]uint64{bob.ID}) {
+		t.Fatalf("manager ban list wrong: %v", ids)
+	}
+	if ids := banUserIDs(h.owner, path+"/bans"); fmt.Sprint(ids) != fmt.Sprint([]uint64{bob.ID}) {
+		t.Fatalf("global admin ban list wrong: %v", ids)
+	}
+	// Removing the manager too gives a second ban for pagination.
+	removed = object(h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", path, carol.ID), nil, 200))
+	if removed["banned"] != true {
+		t.Fatalf("owner removal must ban: %v", removed)
+	}
+	if ids := banUserIDs(h.one, path+"/bans?limit=1"); fmt.Sprint(ids) != fmt.Sprint([]uint64{bob.ID}) {
+		t.Fatalf("ban list first page wrong: %v", ids)
+	}
+	if ids := banUserIDs(h.one, fmt.Sprintf("%s/bans?limit=1&after=%d", path, bob.ID)); fmt.Sprint(ids) != fmt.Sprint([]uint64{carol.ID}) {
+		t.Fatalf("ban list second page wrong: %v", ids)
+	}
+	if ids := banUserIDs(h.one, fmt.Sprintf("%s/bans?limit=1&after=%d", path, carol.ID)); len(ids) != 0 {
+		t.Fatalf("ban list past the end must be empty: %v", ids)
+	}
+	// Unban bob: he can find, join and message again; carol stays banned.
+	unbanned := object(h.call(h.one, "DELETE", fmt.Sprintf("%s/bans/%d", path, bob.ID), nil, 200))
+	if unbanned["unbanned"] != true || unbanned["joined"] != false {
+		t.Fatalf("unban response wrong: %v", unbanned)
+	}
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	h.sendAs(h.two, group, "ban-msg-4", "back again")
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 404)
+	// Plain members cannot read or change the ban list.
+	h.call(h.two, "GET", path+"/bans", nil, 403)
+	h.call(h.two, "DELETE", fmt.Sprintf("%s/bans/%d", path, carol.ID), nil, 403)
+	// Unbanning someone not banned is an idempotent no-op.
+	unbanned = object(h.call(h.one, "DELETE", fmt.Sprintf("%s/bans/%d", path, bob.ID), nil, 200))
+	if unbanned["unbanned"] != false {
+		t.Fatalf("repeat unban must report unbanned=false: %v", unbanned)
+	}
+	h.call(h.two, "GET", path, nil, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/bans/%d", path, carol.ID), nil, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	// Leaving voluntarily is not a ban: bob may rejoin at once.
+	left := object(h.call(h.two, "DELETE", fmt.Sprintf("%s/members/%d", path, bob.ID), nil, 200))
+	if left["banned"] != false || h.count(&ConversationBan{}, "conversation_id = ? AND user_id = ?", group, bob.ID) != 0 {
+		t.Fatalf("self-leave must not ban: %v", left)
+	}
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	// Removing a non-member does not pre-ban them.
+	removed = object(h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", path, h.users[0].ID), nil, 200))
+	if removed["banned"] != false || h.count(&ConversationBan{}, "conversation_id = ?", group) != 0 {
+		t.Fatalf("removing a non-member must not ban: %v", removed)
+	}
+	h.call(h.owner, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	h.call(h.owner, "DELETE", fmt.Sprintf("%s/members/%d", path, h.users[0].ID), nil, 200)
+	// A complete outsider gets the hidden 404 for list and unban.
+	reg := h.call("", "POST", "/auth/register", map[string]string{
+		"email": "dave@example.org", "username": "dave", "name": "Dave",
+		"password": "long-password-123"}, 200)
+	daveToken := stringField(reg, "token")
+	daveID := uint64(object(reg)["user"].(map[string]any)["id"].(float64))
+	h.call(daveToken, "GET", path+"/bans", nil, 404)
+	h.call(daveToken, "DELETE", fmt.Sprintf("%s/bans/%d", path, bob.ID), nil, 404)
+	// Deleting a banned user cleans their ban rows up.
+	h.call(daveToken, "POST", "/conversations/join", map[string]string{"slug": "ban_group"}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", path, daveID), nil, 200)
+	if n := h.count(&ConversationBan{}, "user_id = ?", daveID); n != 1 {
+		t.Fatalf("dave must be banned before account deletion, got %d", n)
+	}
+	h.call(h.owner, "DELETE", fmt.Sprintf("/admin/users/%d", daveID), nil, 200)
+	if n := h.count(&ConversationBan{}, "user_id = ?", daveID); n != 0 {
+		t.Fatalf("deleted user's bans must be cleaned, %d left", n)
+	}
+	// Channels behave the same; after unban+join the normal channel
+	// post permission (not the ban) is what blocks a plain member.
+	channel := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "channel", "title": "BanChannelXYZ", "visibility": "public", "slug": "ban_channel"}, 201))
+	cpath := fmt.Sprintf("/conversations/%d", channel)
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", channel), map[string]any{"explore": true}, 200)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_channel"}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", cpath, bob.ID), nil, 200)
+	if containsID(searchIDs(h.two, "banchannelxyz"), channel) || containsID(exploreIDs(h.two), channel) {
+		t.Fatal("banned user must not find the channel")
+	}
+	h.call(h.two, "GET", cpath, nil, 404)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_channel"}, 404)
+	h.call(h.two, "POST", cpath+"/messages",
+		map[string]any{"kind": "text", "body": "hi", "client_id": "ban-chan-1"}, 404)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/bans/%d", cpath, bob.ID), nil, 200)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_channel"}, 200)
+	h.call(h.two, "POST", cpath+"/messages",
+		map[string]any{"kind": "text", "body": "hi", "client_id": "ban-chan-2"}, 403)
+	h.call(h.two, "DELETE", fmt.Sprintf("%s/members/%d", cpath, bob.ID), nil, 200)
+
+	// A pre-existing invitation cannot be used while banned, stays
+	// hidden in the invitation list, and works again after unban.
+	priv := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "BanInvite", "visibility": "private", "slug": "ban_invite"}, 201))
+	ppath := fmt.Sprintf("/conversations/%d", priv)
+	inv := mid(h.call(h.one, "POST", ppath+"/invite", map[string]string{"identity": "carol"}, 201))
+	h.call(h.three, "POST", fmt.Sprintf("/invitations/%d", inv), map[string]bool{"accept": true}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", ppath, carol.ID), nil, 200)
+	stale := Invitation{ConversationID: priv, UserID: carol.ID, InviterID: alice.ID}
+	if e := h.a.DB.Create(&stale).Error; e != nil {
+		t.Fatal(e)
+	}
+	var invites []map[string]any
+	_ = json.Unmarshal(h.call(h.three, "GET", "/invitations?limit=100", nil, 200), &invites)
+	for _, e := range invites {
+		if uint64(e["conversation_id"].(float64)) == priv {
+			t.Fatal("invitation to a banned conversation must be hidden")
+		}
+	}
+	h.call(h.three, "POST", fmt.Sprintf("/invitations/%d", stale.ID), map[string]bool{"accept": true}, 404)
+	h.call(h.three, "GET", ppath, nil, 404)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/bans/%d", ppath, carol.ID), nil, 200)
+	h.call(h.three, "POST", fmt.Sprintf("/invitations/%d", stale.ID), map[string]bool{"accept": true}, 200)
+	h.call(h.three, "GET", ppath, nil, 200)
+	// Deleting the conversation cleans its ban list up.
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", ppath, carol.ID), nil, 200)
+	h.call(h.one, "DELETE", ppath, nil, 200)
+	if n := h.count(&ConversationBan{}, "conversation_id = ?", priv); n != 0 {
+		t.Fatalf("deleted conversation must drop its bans, %d left", n)
+	}
+}
+
+func TestBannedMemberExcludedFromForcedMembership(t *testing.T) {
+	h := setup(t)
+	bob := h.users[2]
+	group := mid(h.call(h.one, "POST", "/conversations",
+		map[string]any{"kind": "group", "title": "BanForced", "visibility": "public", "slug": "ban_forced"}, 201))
+	path := fmt.Sprintf("/conversations/%d", group)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_forced"}, 200)
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", path, bob.ID), nil, 200)
+	// Forcing joins everyone except the banned user (owner + carol).
+	applied := object(h.call(h.owner, "POST", "/admin/forced-memberships",
+		map[string]any{"conversation_id": group}, 200))
+	if int64(applied["joined"].(float64)) != 2 {
+		t.Fatalf("forced apply must join owner+carol only: %v", applied)
+	}
+	if containsID(chatIDs(h.listChats(h.two)), group) {
+		t.Fatal("forced membership must not resurrect a banned user")
+	}
+	h.call(h.two, "GET", path, nil, 404)
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "ban_forced"}, 404)
+	h.call(h.two, "POST", path+"/messages",
+		map[string]any{"kind": "text", "body": "hi", "client_id": "ban-forced-1"}, 404)
+	// While forced, nobody can be removed (so nobody new gets banned).
+	h.call(h.one, "DELETE", fmt.Sprintf("%s/members/%d", path, h.users[3].ID), nil, 403)
+	if n := h.count(&ConversationBan{}, "conversation_id = ?", group); n != 1 {
+		t.Fatalf("forced removal attempt must not add bans, got %d", n)
+	}
+	// Unbanning under forced membership rejoins the user at once.
+	unbanned := object(h.call(h.owner, "DELETE", fmt.Sprintf("%s/bans/%d", path, bob.ID), nil, 200))
+	if unbanned["unbanned"] != true || unbanned["joined"] != true {
+		t.Fatalf("forced unban must rejoin: %v", unbanned)
+	}
+	if !containsID(chatIDs(h.listChats(h.two)), group) {
+		t.Fatal("unbanned forced member must list the group")
+	}
+	h.sendAs(h.two, group, "ban-forced-2", "back")
 }

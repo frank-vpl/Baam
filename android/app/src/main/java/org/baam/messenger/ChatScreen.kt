@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -74,6 +75,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   val list = rememberLazyListState()
   var draft by remember(vm.selected?.optLong("id")) { mutableStateOf(TextFieldValue("")) }
   var chosen by remember { mutableStateOf<JSONObject?>(null) }
+  var reactionViewersFor by remember { mutableStateOf<JSONObject?>(null) }
   var forward by remember { mutableStateOf<JSONObject?>(null) }
   var pendingDownload by remember { mutableStateOf<JSONObject?>(null) }
   var showPoll by remember { mutableStateOf(false) }
@@ -250,10 +252,29 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         }
       }
     }
+    // reverseLayout: index 0 is the newest message at the bottom, so a
+    // first-visible index above a few means the user scrolled up.
+    val scrolledUp by
+      remember {
+        derivedStateOf {
+          list.firstVisibleItemIndex > 2 ||
+            (list.firstVisibleItemIndex > 0 && list.firstVisibleItemScrollOffset > 400)
+        }
+      }
+    var newestSeenId by remember(vm.selected?.optLong("id")) { mutableLongStateOf(0L) }
+    LaunchedEffect(scrolledUp, visibleMessages.firstOrNull()?.optLong("id")) {
+      if (!scrolledUp) newestSeenId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
+    }
+    val newBelow =
+      if (scrolledUp && newestSeenId > 0)
+        visibleMessages.count { it.optLong("id") > newestSeenId && it.optLong("sender_id") != vm.userId }
+      else 0
+    val chatScope = rememberCoroutineScope()
+    Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
       state = list,
       reverseLayout = true,
-      modifier = Modifier.weight(1f).fillMaxWidth(),
+      modifier = Modifier.fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -281,12 +302,63 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           )
         }
       }
-      if (vm.loadingOlder)
-        item {
-          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(24.dp), color = SignalBlue)
-          }
+    }
+    val unseenReactionCount =
+      vm.selected?.optLong("id")?.takeIf { it > 0 }?.let { vm.unseenReactionCount(it) } ?: 0
+    if (unseenReactionCount > 0)
+      Box(
+        Modifier.align(Alignment.BottomStart)
+          .padding(start = 16.dp, bottom = if (scrolledUp) 76.dp else 16.dp)
+      ) {
+        FloatingActionButton(
+          onClick = { vm.jumpToNextUnseenReaction() },
+          containerColor = Color(0xFFE0245E),
+          contentColor = Color.White,
+          shape = CircleShape,
+          modifier = Modifier.size(48.dp),
+        ) {
+          Text("@", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
+        Surface(
+          shape = CircleShape,
+          color = SignalBlue,
+          modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
+        ) {
+          Text(
+            if (unseenReactionCount > 99) "۹۹+" else unseenReactionCount.toString(),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+          )
+        }
+      }
+    if (scrolledUp)
+      Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp)) {
+        FloatingActionButton(
+          onClick = { chatScope.launch { list.animateScrollToItem(0) } },
+          containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = SignalBlue,
+          shape = CircleShape,
+          modifier = Modifier.size(48.dp),
+        ) {
+          Text("↓", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        if (newBelow > 0)
+          Surface(
+            shape = CircleShape,
+            color = SignalBlue,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
+          ) {
+            Text(
+              if (newBelow > 99) "۹۹+" else newBelow.toString(),
+              color = Color.White,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+          }
+      }
     }
     // Channels are broadcast-only: only the owner and members with the
     // "post" permission (server-provided can_post) get a composer.
@@ -570,7 +642,14 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         forward = m
         chosen = null
       },
+      onShowReactionViewers = {
+        reactionViewersFor = m
+        chosen = null
+      },
     )
+  }
+  reactionViewersFor?.let { m ->
+    ReactionViewersDialog(vm, m) { reactionViewersFor = null }
   }
   forward?.let { m ->
     AlertDialog(
@@ -696,7 +775,6 @@ fun MessageBubble(
     else
       RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 5.dp, bottomStart = 20.dp)
   val reactions = m.optJSONArray("reactions")?.objects().orEmpty()
-  val liked = m.optLong("id") in vm.liked
   val haptics = LocalHapticFeedback.current
   val density = LocalDensity.current
   var heartTick by remember(m.optLong("id")) { mutableIntStateOf(0) }
@@ -705,6 +783,7 @@ fun MessageBubble(
     mutableStateOf(m.optJSONArray("seen_by")?.objects().orEmpty())
   }
   var seenLoading by remember(m.optLong("id")) { mutableStateOf(false) }
+  var showReactionViewers by remember(m.optLong("id")) { mutableStateOf(false) }
   val heartScale = remember { Animatable(0f) }
   LaunchedEffect(heartTick) {
     if (heartTick > 0) {
@@ -714,15 +793,17 @@ fun MessageBubble(
       heartScale.animateTo(0f, tween(200))
     }
   }
-  // Swipe-to-reply towards the end edge (left in RTL, right in LTR) so the
-  // bubble never leaves the screen; reply icon is revealed at the start
-  // edge, haptic fires once the threshold is crossed, release sets reply.
-  val swipeSign =
-    if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
-      androidx.compose.ui.unit.LayoutDirection.Rtl
-    )
-      -1f
-    else 1f
+  // Swipe-to-reply inward from the bubble's own side, regardless of layout
+  // direction: own messages sit on the right and swipe left, other people's
+  // sit on the left and swipe right. The reply icon is revealed at the edge
+  // the bubble moves away from, haptic fires once the threshold is crossed,
+  // and release sets the reply.
+  val swipeSign = if (mine) -1f else 1f
+  // Start is the physical right in RTL and the physical left in LTR, so the
+  // icon's edge (right for own, left for others) is Start exactly when
+  // `mine` and `rtl` agree.
+  val replyIconAlignment =
+    if (mine == rtl) Alignment.CenterStart else Alignment.CenterEnd
   var dragX by remember(m.optLong("id")) { mutableFloatStateOf(0f) }
   var dragArmed by remember(m.optLong("id")) { mutableStateOf(false) }
   val thresholdPx = with(density) { 64.dp.toPx() }
@@ -730,8 +811,8 @@ fun MessageBubble(
   Box(Modifier.fillMaxWidth()) {
     if (dragX > 8f)
       Box(
-        Modifier.align(Alignment.CenterStart)
-          .padding(start = 6.dp)
+        Modifier.align(replyIconAlignment)
+          .padding(horizontal = 6.dp)
           .size(38.dp)
           .clip(CircleShape)
           .background(SignalBlue.copy(alpha = (dragX / thresholdPx).coerceIn(0f, 1f))),
@@ -741,13 +822,15 @@ fun MessageBubble(
           painterResource(R.drawable.ic_reply),
           contentDescription = null,
           tint = Color.White,
-          modifier = Modifier.size(20.dp),
+          // The drawable's arrow points left; mirror it for other people's
+          // messages so it points right, along their swipe direction.
+          modifier = Modifier.size(20.dp).graphicsLayer(scaleX = if (mine) 1f else -1f),
         )
       }
     Column(
       Modifier.fillMaxWidth()
         .offset { IntOffset((swipeSign * dragX).roundToInt(), 0) }
-        .pointerInput(m.optLong("id")) {
+        .pointerInput(m.optLong("id"), mine) {
           detectHorizontalDragGestures(
             onDragEnd = {
               if (dragArmed) {
@@ -769,175 +852,192 @@ fun MessageBubble(
             if (armed && !dragArmed) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             dragArmed = armed
           }
-        }
-        .padding(bottom = if (reactions.isNotEmpty()) 12.dp else 0.dp),
+        },
       horizontalAlignment = if (mine) ownAlignment else otherAlignment,
     ) {
-      Box {
-        Surface(
-          shape = shape,
-          color = bubbleColor,
-          contentColor = contentColor,
-          shadowElevation = 0.dp,
-          tonalElevation = 0.dp,
-          modifier =
-            Modifier.widthIn(max = 320.dp)
-              .combinedClickable(
-                onClick = {},
-                onDoubleClick = {
-                  if (!m.optBoolean("deleted")) {
-                    heartTick++
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.toggleHeart(m)
-                  }
-                },
-                onLongClick = onActions,
-              ),
-        ) {
-          Column(
-            Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+      // Bubble and its reaction chips share one column capped at the
+      // bubble's max width: the bubble stays on its own side and the
+      // chips align to the bubble's inner corner below it.
+      Column(
+        Modifier.widthIn(max = 320.dp),
+        horizontalAlignment = if (mine) ownAlignment else otherAlignment,
+      ) {
+        Box {
+          Surface(
+            shape = shape,
+            color = bubbleColor,
+            contentColor = contentColor,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            modifier =
+              Modifier.widthIn(max = 320.dp)
+                .combinedClickable(
+                  onClick = {},
+                  onDoubleClick = {
+                    if (!m.optBoolean("deleted")) {
+                      heartTick++
+                      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                      vm.toggleHeart(m)
+                    }
+                  },
+                  onLongClick = onActions,
+                ),
           ) {
-            val sender = m.optJSONObject("sender")
-            if (!mine && sender != null)
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                  sender.text("name"),
-                  style = MaterialTheme.typography.labelLarge,
-                  color = avatarColor(sender.text("name")),
-                  fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.width(6.dp))
-                Badge(sender.text("badge"))
-              }
-            if (m.optBoolean("deleted")) {
-              Text(
-                "پیام حذف‌شده",
-                style = MaterialTheme.typography.bodyMedium,
-                color = contentColor.copy(alpha = 0.75f),
-              )
-            } else {
-              if (!m.isNull("forward_id"))
+            Column(
+              Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              val sender = m.optJSONObject("sender")
+              if (!mine && sender != null)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                  Icon(
-                    painterResource(R.drawable.ic_share),
-                    contentDescription = null,
-                    tint = contentColor.copy(alpha = 0.75f),
-                    modifier = Modifier.size(14.dp),
-                  )
-                  Spacer(Modifier.width(4.dp))
                   Text(
-                    "فورواردشده",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = 0.75f),
+                    sender.text("name"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = avatarColor(sender.text("name")),
+                    fontWeight = FontWeight.Bold,
                   )
+                  Spacer(Modifier.width(6.dp))
+                  Badge(sender.text("badge"))
                 }
-              if (!m.isNull("reply_id")) {
-                val quoted = vm.messages.firstOrNull { it.optLong("id") == m.optLong("reply_id") }
-                Surface(
-                  shape = RoundedCornerShape(12.dp),
-                  color = contentColor.copy(alpha = 0.14f),
-                  modifier =
-                    Modifier.fillMaxWidth().clickable { vm.jumpTo(m.optLong("reply_id")) },
-                ) {
-                  Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                    Box(
-                      Modifier.width(3.dp)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(if (mine) Color.White else SignalBlue)
+              if (m.optBoolean("deleted")) {
+                Text(
+                  "پیام حذف‌شده",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = contentColor.copy(alpha = 0.75f),
+                )
+              } else {
+                if (!m.isNull("forward_id"))
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(
+                      painterResource(R.drawable.ic_share),
+                      contentDescription = null,
+                      tint = contentColor.copy(alpha = 0.75f),
+                      modifier = Modifier.size(14.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                      Text(
-                        quoted?.optJSONObject("sender")?.text("name")?.ifBlank { null }
-                          ?: "پیام پاسخ‌داده‌شده",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (mine) Color.White else SignalBlue,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      "فورواردشده",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = contentColor.copy(alpha = 0.75f),
+                    )
+                  }
+                if (!m.isNull("reply_id")) {
+                  val quoted = vm.messages.firstOrNull { it.optLong("id") == m.optLong("reply_id") }
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = contentColor.copy(alpha = 0.14f),
+                    modifier =
+                      Modifier.fillMaxWidth().clickable { vm.jumpTo(m.optLong("reply_id")) },
+                  ) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                      Box(
+                        Modifier.width(3.dp)
+                          .height(34.dp)
+                          .clip(RoundedCornerShape(2.dp))
+                          .background(if (mine) Color.White else SignalBlue)
                       )
-                      Text(
-                        quoted?.let { messageSnippet(it) } ?: "…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = contentColor.copy(alpha = 0.85f),
-                        maxLines = 2,
-                      )
+                      Spacer(Modifier.width(8.dp))
+                      Column {
+                        Text(
+                          quoted?.optJSONObject("sender")?.text("name")?.ifBlank { null }
+                            ?: "پیام پاسخ‌داده‌شده",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = if (mine) Color.White else SignalBlue,
+                          fontWeight = FontWeight.Bold,
+                          maxLines = 1,
+                        )
+                        val snippet = quoted?.let { messageSnippet(it) } ?: "…"
+                        Text(
+                          snippet,
+                          style =
+                            MaterialTheme.typography.bodySmall.copy(
+                              textAlign = TextAlign.Start,
+                              textDirection =
+                                if (lineIsRtl(snippet.lineSequence().firstOrNull().orEmpty()))
+                                  androidx.compose.ui.text.style.TextDirection.Rtl
+                                else androidx.compose.ui.text.style.TextDirection.Ltr,
+                            ),
+                          color = contentColor.copy(alpha = 0.85f),
+                          maxLines = 2,
+                          modifier = Modifier.fillMaxWidth(),
+                        )
+                      }
                     }
                   }
                 }
-              }
-              when (m.text("kind")) {
-                "location" -> LocationCard(vm, m, contentColor)
-                "poll" -> PollCard(vm, m, contentColor)
-                else -> {
-                  if (m.text("body").isNotBlank())
-                    LinkedText(m.text("body"), vm::mention, contentColor, onActions)
+                when (m.text("kind")) {
+                  "location" -> LocationCard(vm, m, contentColor)
+                  "poll" -> PollCard(vm, m, contentColor)
+                  else -> {
+                    if (m.text("body").isNotBlank())
+                      LinkedText(
+                        m.text("body"),
+                        vm::mention,
+                        contentColor,
+                        onActions,
+                        modifier =
+                          Modifier.align(
+                            if (lineIsRtl(m.text("body").lineSequence().firstOrNull().orEmpty()))
+                              Alignment.Start
+                            else Alignment.End
+                          ),
+                      )
+                  }
                 }
-              }
-              m.optJSONArray("media")?.objects()?.forEach { media ->
-                MediaTile(vm, media, onDownload, contentColor)
-              }
-              if (m.text("caption").isNotBlank())
-                LinkedText(m.text("caption"), vm::mention, contentColor, onActions)
-            }
-            Row(
-              Modifier.align(Alignment.End),
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              if (m.optBoolean("edited"))
-                Text(
-                  "ویرایش‌شده",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = contentColor.copy(alpha = 0.75f),
-                )
-              val time = timeLabel(m.text("created_at"))
-              if (time.isNotBlank())
-                Text(
-                  time,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = contentColor.copy(alpha = 0.75f),
-                )
-              val chatKind = vm.selected?.text("kind").orEmpty()
-              if (chatKind == "channel")
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                  Icon(
-                    painterResource(R.drawable.ic_eye),
-                    contentDescription = "بازدید",
-                    tint = contentColor.copy(alpha = 0.75f),
-                    modifier = Modifier.size(15.dp),
+                m.optJSONArray("media")?.objects()?.forEach { media ->
+                  MediaTile(vm, media, onDownload, contentColor)
+                }
+                if (m.text("caption").isNotBlank())
+                  LinkedText(
+                    m.text("caption"),
+                    vm::mention,
+                    contentColor,
+                    onActions,
+                    modifier =
+                      Modifier.align(
+                        if (lineIsRtl(m.text("caption").lineSequence().firstOrNull().orEmpty()))
+                          Alignment.Start
+                        else Alignment.End
+                      ),
                   )
+              }
+              Row(
+                Modifier.align(Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (m.optBoolean("edited"))
                   Text(
-                    compactCount(m.optLong("views")),
+                    "ویرایش‌شده",
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.75f),
                   )
-                }
-              if (chatKind == "group" && !mine && m.optInt("seen_count") > 0)
-                Row(
-                  Modifier.clickable { showSeenBy = true },
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                  Icon(
-                    painterResource(R.drawable.ic_eye),
-                    contentDescription = "سین‌شده توسط",
-                    tint = contentColor.copy(alpha = 0.75f),
-                    modifier = Modifier.size(15.dp),
-                  )
+                val time = timeLabel(m.text("created_at"))
+                if (time.isNotBlank())
                   Text(
-                    compactCount(m.optLong("seen_count")),
+                    time,
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.75f),
                   )
-                }
-              if (mine && chatKind != "channel") {
-                val seenCount = m.optInt("seen_count")
-                if (seenCount > 0)
+                val chatKind = vm.selected?.text("kind").orEmpty()
+                if (chatKind == "channel")
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.ic_eye),
+                      contentDescription = "بازدید",
+                      tint = contentColor.copy(alpha = 0.75f),
+                      modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                      compactCount(m.optLong("views")),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = contentColor.copy(alpha = 0.75f),
+                    )
+                  }
+                if (chatKind == "group" && !mine && m.optInt("seen_count") > 0)
                   Row(
                     Modifier.clickable { showSeenBy = true },
                     verticalAlignment = Alignment.CenterVertically,
@@ -945,55 +1045,91 @@ fun MessageBubble(
                   ) {
                     Icon(
                       painterResource(R.drawable.ic_eye),
-                      contentDescription = "دیده‌شده",
-                      tint = Color(0xFF8CE8FF),
+                      contentDescription = "سین‌شده توسط",
+                      tint = contentColor.copy(alpha = 0.75f),
                       modifier = Modifier.size(15.dp),
                     )
                     Text(
-                      seenCount.toString(),
+                      compactCount(m.optLong("seen_count")),
                       style = MaterialTheme.typography.labelSmall,
-                      color = Color(0xFF8CE8FF),
-                      fontWeight = FontWeight.Bold,
+                      color = contentColor.copy(alpha = 0.75f),
                     )
                   }
-                Icon(
-                  painterResource(R.drawable.ic_done_all),
-                  contentDescription = if (seenCount > 0) "سین شد" else "ارسال شد، هنوز سین نشده",
-                  tint =
-                    if (seenCount > 0) Color(0xFF8CE8FF) else contentColor.copy(alpha = 0.5f),
-                  modifier = Modifier.size(16.dp),
-                )
+                if (mine && chatKind != "channel") {
+                  val seenCount = m.optInt("seen_count")
+                  if (seenCount > 0)
+                    Row(
+                      Modifier.clickable { showSeenBy = true },
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                      Icon(
+                        painterResource(R.drawable.ic_eye),
+                        contentDescription = "دیده‌شده",
+                        tint = Color(0xFF8CE8FF),
+                        modifier = Modifier.size(15.dp),
+                      )
+                      Text(
+                        seenCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF8CE8FF),
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
+                  Icon(
+                    painterResource(R.drawable.ic_done_all),
+                    contentDescription = if (seenCount > 0) "سین شد" else "ارسال شد، هنوز سین نشده",
+                    tint =
+                      if (seenCount > 0) Color(0xFF8CE8FF) else contentColor.copy(alpha = 0.5f),
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
               }
             }
           }
+          if (heartScale.value > 0f)
+            Icon(
+              painterResource(R.drawable.ic_heart),
+              contentDescription = null,
+              tint = Color(0xFFE0245E),
+              modifier =
+                Modifier.align(Alignment.Center)
+                  .size(72.dp)
+                  .graphicsLayer(scaleX = heartScale.value, scaleY = heartScale.value),
+            )
         }
-        if (heartScale.value > 0f)
-          Icon(
-            painterResource(R.drawable.ic_heart),
-            contentDescription = null,
-            tint = Color(0xFFE0245E),
-            modifier =
-              Modifier.align(Alignment.Center)
-                .size(72.dp)
-                .graphicsLayer(scaleX = heartScale.value, scaleY = heartScale.value),
-          )
-        // Reaction chips float on the bubble's lower edge; tapping toggles.
+        // Reaction chips sit in normal flow below the bubble (same
+        // corner as before), so they can never cover the time /
+        // seen ticks inside it, for own or other messages alike.
         if (reactions.isNotEmpty())
           Row(
-            Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart)
-              .offset(y = 12.dp)
+            Modifier.align(if (mine) Alignment.End else Alignment.Start)
+              .padding(top = 4.dp)
               .padding(horizontal = 10.dp)
               .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             reactions.forEach { r ->
-              val isMine = r.optBoolean("mine") || ((r.text("emoji") == "❤" || r.text("emoji") == "❤️") && liked)
+              val isMine =
+                r.optBoolean("mine") ||
+                  vm.myReactionOn(m) == (if (r.text("emoji") == "❤️") "❤" else r.text("emoji"))
               Surface(
                 shape = RoundedCornerShape(14.dp),
                 color =
                   if (isMine) SignalBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 3.dp,
-                modifier = Modifier.clickable { vm.reactEmoji(m, r.text("emoji")) },
+                modifier =
+                  Modifier.combinedClickable(
+                    // Tap keeps toggling my reaction; in a group, long-press
+                    // opens who reacted (also in the message actions).
+                    onClick = { vm.reactEmoji(m, r.text("emoji")) },
+                    onLongClick = {
+                      if (vm.selected?.text("kind") == "group") {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showReactionViewers = true
+                      }
+                    },
+                  ),
               ) {
                 Text(
                   r.text("emoji") + " " + compactCount(r.optLong("count")),
@@ -1035,7 +1171,6 @@ fun MessageBubble(
                 }
               }
             }
-            if (seenLoading) Text("در حال بارگذاری…", style = MaterialTheme.typography.bodySmall)
             LaunchedEffect(seenReaders.size, showSeenBy) {
               if (showSeenBy && !seenLoading && m.optInt("seen_count") > seenReaders.size) {
                 seenLoading = true
@@ -1055,6 +1190,139 @@ fun MessageBubble(
       },
       confirmButton = { TextButton(onClick = { showSeenBy = false }) { Text("بستن") } },
     )
+  if (showReactionViewers)
+    ReactionViewersDialog(vm, m) { showReactionViewers = false }
+}
+
+/**
+ * Who reacted to a group message: emoji + profile per person, cursor
+ * pagination with infinite scroll, tap a person to open their profile.
+ *
+ * Assumed API contract (same shape as /messages/{id}/seen and
+ * /stories/{id}/viewers):
+ *   GET /messages/{id}/reactions?after={lastUserId}&limit=50
+ *   -> [ { "emoji": "🔥", "user": {publicUser} }, ... ] ordered by user id,
+ *      a short page (< limit) means the end. Flat entries
+ *      ({id, name, username, avatar_id, ..., emoji}) and a nested
+ *      "reactor" object are also accepted by [profileUserOf].
+ */
+@Composable
+fun ReactionViewersDialog(vm: MessengerViewModel, m: JSONObject, onDismiss: () -> Unit) {
+  val pageSize = 50
+  var entries by remember(m.optLong("id")) { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var loading by remember(m.optLong("id")) { mutableStateOf(false) }
+  var end by remember(m.optLong("id")) { mutableStateOf(false) }
+  var error by remember(m.optLong("id")) { mutableStateOf("") }
+  var profileUser by remember(m.optLong("id")) { mutableStateOf<JSONObject?>(null) }
+  val scope = rememberCoroutineScope()
+  val listState = rememberLazyListState()
+  val total =
+    m.optJSONArray("reactions")?.objects().orEmpty().sumOf { it.optLong("count") }
+  fun loadMore() {
+    if (loading || end) return
+    loading = true
+    error = ""
+    scope.launch {
+      try {
+        val after = entries.lastOrNull()?.let { profileUserOf(it).optLong("id") } ?: 0
+        val cursor = if (after > 0) "after=$after&" else ""
+        val more = vm.api.list("/messages/${m.optLong("id")}/reactions?${cursor}limit=$pageSize")
+        val merged =
+          (entries + more).distinctBy { profileUserOf(it).optLong("id") }
+        // A short page is the end; so is a page that adds nobody new
+        // (guards against a server ignoring the cursor looping forever).
+        if (more.size < pageSize || merged.size == entries.size) end = true
+        entries = merged
+      } catch (e: Throwable) {
+        error = e.message ?: "بارگذاری ری‌اکشن‌ها ناموفق بود"
+      } finally {
+        loading = false
+      }
+    }
+  }
+  LaunchedEffect(m.optLong("id")) { loadMore() }
+  InfiniteScrollEffect(listState, entries.size + 1) { if (error.isEmpty()) loadMore() }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = {
+      Text(
+        if (total > 0) "ری‌اکشن‌ها (${compactCount(total)})" else "ری‌اکشن‌ها",
+        fontWeight = FontWeight.Bold,
+      )
+    },
+    text = {
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (entries.isEmpty() && !loading && error.isEmpty())
+          item { Text("هنوز کسی به این پیام ری‌اکشن نداده است.") }
+        itemsIndexed(entries, key = { i, e -> profileUserOf(e).optLong("id").takeIf { it > 0 } ?: (-i - 1L) }) { _, entry ->
+          val user = profileUserOf(entry)
+          Row(
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .clickable { profileUser = user }
+              .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Avatar(vm, user.text("name").ifBlank { user.text("username") }, user.optLong("avatar_id"), 44)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  user.text("name").ifBlank { user.text("username") },
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                )
+                Badge(user.text("badge"))
+                if (user.optLong("id") == vm.userId && vm.userId > 0)
+                  Text(
+                    "تو",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SignalBlue,
+                    fontWeight = FontWeight.Bold,
+                  )
+              }
+              UsernameText(
+                user.text("username"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(
+              entry.text("emoji").ifBlank { entry.optJSONObject("reaction")?.text("emoji").orEmpty() },
+              style = MaterialTheme.typography.titleLarge,
+            )
+          }
+        }
+        if (loading)
+          item {
+            Row(
+              Modifier.fillMaxWidth().padding(vertical = 12.dp),
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              CircularProgressIndicator(Modifier.size(26.dp), color = SignalBlue)
+            }
+          }
+        if (error.isNotEmpty())
+          item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(error, color = MaterialTheme.colorScheme.error)
+              TextButton(onClick = { loadMore() }) { Text("تلاش دوباره") }
+            }
+          }
+      }
+    },
+    confirmButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
+  profileUser?.let { user ->
+    UserProfileDialog(vm, user) { profileUser = null }
+  }
 }
 
 @Composable
@@ -1127,7 +1395,7 @@ fun LocationCard(vm: MessengerViewModel, m: JSONObject, contentColor: Color) {
 @Composable
 fun PollCard(vm: MessengerViewModel, m: JSONObject, contentColor: Color) {
   val p = m.optJSONObject("poll") ?: return
-  LinkedText(p.text("question"), vm::mention, contentColor)
+  LinkedText(p.text("question"), vm::mention, contentColor, wide = true)
   val options = p.optJSONArray("options") ?: return
   val counts = p.optJSONArray("counts")
   val total = (0 until options.length()).sumOf { counts?.optInt(it) ?: 0 }
@@ -1157,7 +1425,13 @@ fun PollCard(vm: MessengerViewModel, m: JSONObject, contentColor: Color) {
           }
           Text(
             options.optString(i),
-            style = MaterialTheme.typography.bodyMedium,
+            style =
+              MaterialTheme.typography.bodyMedium.copy(
+                textAlign = TextAlign.Start,
+                textDirection =
+                  if (lineIsRtl(options.optString(i))) androidx.compose.ui.text.style.TextDirection.Rtl
+                  else androidx.compose.ui.text.style.TextDirection.Ltr,
+              ),
             color = contentColor,
             modifier = Modifier.weight(1f),
           )
@@ -1195,12 +1469,30 @@ private val linkRegex =
   )
 private val mentionRegex = Regex("@[a-z][a-z0-9_]{2,31}")
 
+/**
+ * Direction of one line by its first strong character, skipping emoji,
+ * markdown markers, punctuation and spaces:
+ * Persian/Arabic/Hebrew -> RTL (right), English/numbers/links -> LTR
+ * (left). So "😀 سلام" is right-aligned and "😀 hello" left-aligned.
+ * A line with no strong character (emoji/punctuation only) follows the
+ * app's RTL direction.
+ */
 private fun lineIsRtl(line: String): Boolean {
   for (ch in line) {
-    val type = Character.getType(ch)
-    if (type == Character.OTHER_SYMBOL.toInt() || type == Character.SURROGATE.toInt()) continue
-    if (ch in '؀'..'ۿ' || ch in 'ݐ'..'ݿ' || ch in 'ࢠ'..'ࣿ' || ch in 'ﭐ'..'﷿' || ch in 'ﹰ'..'﻿') return true
-    if (ch.isLetter()) return false
+    when {
+      // Persian/Arabic/Hebrew letters and Arabic-Indic digits.
+      (ch in '\u0590'..'\u05FF' ||
+        ch in '\u0600'..'\u06FF' ||
+        ch in '\u0750'..'\u077F' ||
+        ch in '\u08A0'..'\u08FF' ||
+        ch in '\uFB50'..'\uFDFF' ||
+        ch in '\uFE70'..'\uFEFF') && (ch.isLetter() || ch.isDigit()) -> return true
+      // Latin (or any other) letters, ASCII digits, links and mentions
+      // (their first letter/digit decides) are LTR.
+      ch.isLetter() || ch in '0'..'9' -> return false
+      // Emoji, symbols, punctuation, markdown: keep looking.
+      else -> continue
+    }
   }
   return true
 }
@@ -1326,26 +1618,39 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
 }
 
 @Composable
-fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface, onLongClick: () -> Unit = {}) {
+fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface, onLongClick: () -> Unit = {}, wide: Boolean = false, modifier: Modifier = Modifier) {
   val primary = if (color == Color.White) Color(0xFFBBD3FF) else SignalBlue
   val monoBg = color.copy(alpha = 0.18f)
   val context = LocalContext.current
   var revealedSpoilers by remember(text) { mutableStateOf<Set<Int>>(emptySet()) }
-  Column(Modifier.width(IntrinsicSize.Max)) {
+  Column(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))) {
     text.split("\n").forEachIndexed { lineIndex, line ->
       val rtl = lineIsRtl(line)
       val annotated =
         remember(line, primary, monoBg, revealedSpoilers) {
           buildAnnotatedString { appendRich(line, primary, monoBg, revealedSpoilers, lineIndex * 100000) }
         }
-      Box(Modifier.fillMaxWidth(), contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
+      // Per-line direction: Persian lines hug the right edge, English /
+      // number / link lines the left edge, inside the same bubble for
+      // both own and other messages. Alignment.CenterStart is the start
+      // edge of the line's own direction (right in RTL, left in LTR);
+      // using CenterEnd here under the app's RTL layout flipped sides.
+      CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides
+          if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl
+          else androidx.compose.ui.unit.LayoutDirection.Ltr
+      ) {
+      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         var layoutResult by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
         Text(
           annotated,
           style =
             MaterialTheme.typography.bodyLarge.copy(
               color = color,
-              textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
+              textAlign = TextAlign.Start,
+              textDirection =
+                if (rtl) androidx.compose.ui.text.style.TextDirection.Rtl
+                else androidx.compose.ui.text.style.TextDirection.Ltr,
             ),
           onTextLayout = { layoutResult = it },
           modifier = Modifier.pointerInput(line, annotated) {
@@ -1374,6 +1679,7 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
             )
           },
         )
+      }
       }
     }
   }
@@ -1707,7 +2013,7 @@ fun InlinePlayer(vm: MessengerViewModel, media: JSONObject) {
             PlayerView(it).apply {
               this.player = player
               useController = true
-              setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+              setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             }
           },
           update = { it.player = player },
@@ -1740,7 +2046,7 @@ fun InlinePlayer(vm: MessengerViewModel, media: JSONObject) {
           PlayerView(it).apply {
             this.player = player
             useController = true
-            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
           }
         },
         update = { it.player = player },
@@ -1797,6 +2103,7 @@ fun MessageActions(
   m: JSONObject,
   onDismiss: () -> Unit,
   onForward: () -> Unit,
+  onShowReactionViewers: () -> Unit = {},
 ) {
   val clipboard = LocalClipboardManager.current
   var confirm by remember { mutableStateOf<String?>(null) }
@@ -1838,9 +2145,9 @@ fun MessageActions(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp, top = 2.dp),
         ) {
-          val myReactions = m.optJSONArray("reactions")?.objects().orEmpty().filter { it.optBoolean("mine") }.map { it.text("emoji") }.toSet()
           allowedReactions(chat).forEach { emoji ->
-            val selected = emoji in myReactions || ((emoji == "❤" || emoji == "❤️") && m.optLong("id") in vm.liked)
+            val selected =
+              vm.myReactionOn(m) == (if (emoji == "❤️") "❤" else emoji)
             Surface(
               shape = RoundedCornerShape(999.dp),
               color = if (selected) SignalBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1868,6 +2175,11 @@ fun MessageActions(
           onDismiss()
         }
         ActionRow(R.drawable.ic_share, "فوروارد") { onForward() }
+        if (
+          chat?.text("kind") == "group" &&
+            m.optJSONArray("reactions")?.objects().orEmpty().isNotEmpty()
+        )
+          ActionRow(R.drawable.ic_eye, "چه کسانی ری‌اکشن دادند؟") { onShowReactionViewers() }
         if (m.text("body").isNotBlank())
           ActionRow(R.drawable.ic_copy, "کپی متن") {
             clipboard.setText(AnnotatedString(m.text("body")))

@@ -433,7 +433,7 @@ func (a *App) canSeeMedia(u User, m Media) bool {
 		if n > 0 {
 			return true
 		}
-		check(a.DB.Model(&Conversation{}).Where("avatar_id = ? AND (visibility = ? OR id IN (?))", m.ID, "public", a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ?", u.ID)).Count(&n).Error)
+		check(a.DB.Model(&Conversation{}).Where("avatar_id = ? AND id NOT IN (?) AND (visibility = ? OR id IN (?))", m.ID, bannedConversationIDs(a.DB, u.ID), "public", a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ?", u.ID)).Count(&n).Error)
 		return n > 0
 	}
 	if m.Purpose == "story" {
@@ -446,7 +446,7 @@ func (a *App) canSeeMedia(u User, m Media) bool {
 		}
 		return false
 	}
-	check(a.DB.Model(&Attachment{}).Where("media_id = ? AND message_id IN (?)", m.ID, a.DB.Model(&Message{}).Select("id").Where("deleted = ? AND conversation_id IN (?) AND id NOT IN (?)", false, a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ?", u.ID), a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID))).Count(&n).Error)
+	check(a.DB.Model(&Attachment{}).Where("media_id = ? AND message_id IN (?)", m.ID, a.DB.Model(&Message{}).Select("id").Where("deleted = ? AND conversation_id IN (?) AND id NOT IN (?)", false, a.DB.Model(&Member{}).Select("conversation_id").Where("user_id = ? AND conversation_id NOT IN (?)", u.ID, bannedConversationIDs(a.DB, u.ID)), a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID))).Count(&n).Error)
 	return n > 0
 }
 func (a *App) download(w http.ResponseWriter, r *http.Request, u User) {
@@ -502,6 +502,7 @@ func (a *App) setAvatar(w http.ResponseWriter, r *http.Request, u User) {
 	check(a.DB.First(&u, u.ID).Error)
 	respond(w, 200, u)
 }
+
 // deleteMedia removes an uploaded-but-unsent file immediately (the client
 // calls it when the user cancels an attachment after upload finished).
 // Referenced media (message/avatar/story) can never be deleted this way;

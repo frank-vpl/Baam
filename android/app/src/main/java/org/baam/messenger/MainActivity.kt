@@ -176,7 +176,6 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
       Modifier.fillMaxSize().padding(padding)
         .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
     ) {
-      if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = SignalBlue)
       AudioMiniPlayer()
       val selected = vm.selected
       when {
@@ -185,7 +184,7 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
         admin -> AdminScreen(vm, onBack = { admin = false })
         info && selected != null -> ChatInfoScreen(vm, onBack = { info = false })
         selected != null ->
-          key(selected.optLong("id")) {
+          key(selected.optLong("id").toString() + ":" + selected.text("pending_identity")) {
             ChatScreen(vm, onBack = { vm.selected = null }, onInfo = { info = true })
           }
         else -> HomeScreen(vm, onAdmin = { admin = true }, themeMode = themeMode, onTheme = onTheme)
@@ -368,8 +367,10 @@ fun AuthScreen(vm: MessengerViewModel) {
     }
   fun shown(error: String?, value: String) =
     if (submitted || value.isNotEmpty()) error else null
-  val usernameTaken =
-    if (register) rememberAvailability(vm, "user", username, server = server) else null
+  val usernameAvailability =
+    if (register) rememberAvailability(vm, "user", username, server = server)
+    else AvailabilityCheck()
+  val usernameTaken = usernameAvailability.error
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -461,7 +462,11 @@ fun AuthScreen(vm: MessengerViewModel) {
           serverError != null ||
             emailError != null ||
             passwordError != null ||
-            (register && (nameError != null || usernameError != null || usernameTaken != null))
+            (register &&
+              (nameError != null ||
+                usernameError != null ||
+                usernameTaken != null ||
+                usernameAvailability.checking))
         if (!invalid)
           runCatching { vm.api.store.server = server }
             .onFailure { vm.error = it.message ?: "آدرس نادرست است" }
@@ -469,7 +474,7 @@ fun AuthScreen(vm: MessengerViewModel) {
               vm.login(email.trim(), password, name.trim(), username.trim(), register)
             }
       },
-      enabled = !vm.busy,
+      enabled = !vm.busy && usernameTaken == null && !usernameAvailability.checking,
       modifier = Modifier.fillMaxWidth().height(54.dp),
       shape = RoundedCornerShape(28.dp),
       colors = signalButtonColors(),
@@ -709,6 +714,18 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
         .firstOrNull { it.isNotBlank() } ?: ""
     )
   val unread = maxOf(chat.optInt("unread_count"), chat.optInt("unread"))
+  val unseenReactions = vm.unseenReactionCount(chat.optLong("id"))
+  val reactionPreview =
+    if (unseenReactions > 0) {
+      val emoji =
+        vm.unseenReactionsFor(chat.optLong("id")).lastOrNull()?.emoji.orEmpty()
+      when {
+        unseenReactions == 1 && emoji.isNotBlank() -> "$emoji کسی به پیامت ری‌اکشن داد"
+        unseenReactions == 1 -> "کسی به پیامت ری‌اکشن داد"
+        else -> "$unseenReactions ری‌اکشن تازه به پیام‌هایت"
+      }
+    } else ""
+  val shownPreview = reactionPreview.ifBlank { preview }
   Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
    Column {
     Row(
@@ -727,6 +744,8 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
             modifier = Modifier.weight(1f, fill = false),
           )
           Badge(chat.text("badge"))
+          if (isForcedConversation(chat))
+            Text("🔒", style = MaterialTheme.typography.bodySmall)
           if (chat.optBoolean("pinned"))
             Icon(
               painterResource(R.drawable.ic_pin),
@@ -737,9 +756,12 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
         }
         Spacer(Modifier.height(3.dp))
         Text(
-          preview,
+          shownPreview,
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          color =
+            if (unseenReactions > 0) Color(0xFFE0245E)
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          fontWeight = if (unseenReactions > 0) FontWeight.Bold else FontWeight.Normal,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -748,7 +770,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
       // Fixed-width time/unread column pinned to the left edge (End in RTL),
       // so times line up in a straight column across every chat row.
       Column(
-        Modifier.width(64.dp),
+        Modifier.widthIn(min = 64.dp),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(5.dp),
       ) {
@@ -759,17 +781,32 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
           fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.Normal,
           maxLines = 1,
         )
-        if (unread > 0)
-          Surface(shape = CircleShape, color = SignalBlue) {
-            Text(
-              if (unread > 99) "۹۹+" else unread.toString(),
-              color = Color.White,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-          }
-        else Spacer(Modifier.height(18.dp))
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (unseenReactions > 0)
+            Surface(shape = CircleShape, color = Color(0xFFE0245E)) {
+              Text(
+                "@" + if (unseenReactions > 99) "۹۹+" else unseenReactions.toString(),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
+          if (unread > 0)
+            Surface(shape = CircleShape, color = SignalBlue) {
+              Text(
+                if (unread > 99) "۹۹+" else unread.toString(),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
+          if (unread == 0 && unseenReactions == 0) Spacer(Modifier.height(18.dp))
+        }
       }
     }
    }
@@ -787,7 +824,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
     Column(Modifier.fillMaxSize()) {
       Header(
         "بام",
-        subtitle = if (vm.connected) "متصل" else "در حال اتصال…",
+        subtitle = if (vm.connected) "متصل" else "آفلاین",
         vm = vm,
         avatarName = vm.me?.optJSONObject("user")?.text("name").orEmpty(),
         avatarId = vm.me?.optJSONObject("user")?.optLong("avatar_id") ?: 0,
@@ -1133,7 +1170,10 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
       previewState = "found"
     }
   }
-  val slugTaken = if (kind != "direct") rememberAvailability(vm, "conversation", slug) else null
+  val slugAvailability =
+    if (kind != "direct") rememberAvailability(vm, "conversation", slug)
+    else AvailabilityCheck()
+  val slugTaken = slugAvailability.error
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
@@ -1148,11 +1188,6 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
         if (kind == "direct") {
           Field(identity, { identity = it }, "ایمیل یا آیدی کاربر")
           when (previewState) {
-            "loading" ->
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text("در حال پیدا کردن کاربر…", style = MaterialTheme.typography.bodySmall)
-              }
             "notfound" ->
               Text(
                 "کاربری با این ایمیل یا آیدی پیدا نشد.",
@@ -1181,12 +1216,17 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
     confirmButton = {
       Button(
         onClick = {
-          if (slugTaken == null) {
-            vm.create(kind, title, slug, if (public) "public" else "private", identity)
+          if (slugTaken == null && !slugAvailability.checking) {
+            if (kind == "direct") {
+              preview?.let { vm.openPendingDirect(it, identity.trim()) }
+            } else {
+              vm.create(kind, title, slug, if (public) "public" else "private", identity)
+            }
             onDismiss()
           }
         },
-        enabled = slugTaken == null && (kind != "direct" || preview != null),
+        enabled =
+          slugTaken == null && !slugAvailability.checking && (kind != "direct" || preview != null),
         shape = RoundedCornerShape(20.dp),
         colors = signalButtonColors(),
       ) {
@@ -1272,7 +1312,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
         Button(
           onClick = {
             previewTarget = null
-            vm.create("direct", "", "", "private", u.text("username"))
+            vm.openPendingDirect(u, u.text("username"))
           },
           shape = RoundedCornerShape(20.dp),
           colors = signalButtonColors(),
@@ -1337,6 +1377,8 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     }
   if (editing) {
     BackHandler { editing = false }
+    val usernameAvailability =
+      rememberAvailability(vm, "user", username, current = user.text("username"))
     Column(
       Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1359,7 +1401,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Field(name, { name = it }, "نام نمایشی")
           CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Field(username, { username = it }, "آیدی (@ سمت چپ)", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+            Field(username, { username = it }, "آیدی (@ سمت چپ)", error = usernameAvailability.error)
           }
           Field(bio, { if (it.length <= 200) bio = it }, "بیو")
           Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1375,6 +1417,8 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         Text(profileError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
       Button(
         onClick = {
+          if (usernameAvailability.error != null || usernameAvailability.checking)
+            return@Button
           profileMessage = ""; profileError = ""
           vm.launch {
             try {
@@ -1387,6 +1431,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
             }
           }
         },
+        enabled = usernameAvailability.error == null && !usernameAvailability.checking,
         modifier = Modifier.fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(27.dp),
         colors = signalButtonColors(),
@@ -1478,6 +1523,26 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
               notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             vm.error = if (it) "اعلان‌ها روشن شد ✓" else "اعلان‌ها خاموش شد"
           },
+          colors = signalSwitchColors(),
+        )
+      }
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text("🔊  صدای گفتگو", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            if (vm.chatSoundEnabled) "برای پیام‌های ورودی صدای ملایم پخش می‌شود" else "صدای پیام‌های ورودی خاموش است",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Switch(
+          vm.chatSoundEnabled,
+          { vm.setChatSoundEnabled(it) },
           colors = signalSwitchColors(),
         )
       }
