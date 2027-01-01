@@ -1198,7 +1198,15 @@ fun MessageBubble(
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             seenReaders.forEach { reader ->
-              Row(verticalAlignment = Alignment.CenterVertically) {
+              Row(
+                Modifier.fillMaxWidth()
+                  .clickable {
+                    showSeenBy = false
+                    senderProfile = reader
+                  }
+                  .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
                 Avatar(vm, reader.text("name"), reader.optLong("avatar_id"), 40)
                 Spacer(Modifier.width(12.dp))
                 Column {
