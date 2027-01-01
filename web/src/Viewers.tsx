@@ -232,3 +232,27 @@ export function StoryViewersModal({ story, m, onClose, onOpenProfile }: {
   );
 }
 
+
+/** Who has seen a message (group/channel), paginated like the viewers. */
+export function SeenByModal({ message, m, onClose, onOpenProfile }: {
+  message: Message;
+  m: Messenger;
+  onClose: () => void;
+  onOpenProfile: (user: User) => void;
+}) {
+  const t = useText(), session = useContext(Connection);
+  return (
+    <PaginatedViewers
+      title={t('دیده‌شده توسط', 'Seen by')}
+      total={message.seen_count || undefined}
+      seed={(message.seen_by ?? []).map(user => ({ user }))}
+      fetchPage={session && message.id > 0
+        ? after => m.call(viewerPagePath(`/messages/${message.id}/seen`, after))
+        : null}
+      emptyHeading={t('هنوز دیده نشده', 'Not seen yet')}
+      emptyText={t('بعد از خواندن پیام، اینجا به‌روز می‌شود.', 'This updates when your message is read.')}
+      onClose={onClose}
+      onOpenProfile={onOpenProfile}
+    />
+  );
+}
