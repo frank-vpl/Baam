@@ -2,8 +2,8 @@
 const CACHE='baam-shell-__VERSION__';
 const SHELL=__PRECACHE__;
 self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)));
-  // An update waits until the person explicitly accepts it in the app.
+  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));
+  // Activate immediately so a new shell never serves the old UI.
 });
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const name of await caches.keys())if(name.startsWith('baam-shell-')&&name!==CACHE)await caches.delete(name);
