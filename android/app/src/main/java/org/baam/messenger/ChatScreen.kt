@@ -331,6 +331,9 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             selected = true,
             onClick = {
               vm.attachments = vm.attachments.filterNot { it.optLong("id") == f.optLong("id") }
+              // Upload already finished: delete the orphan on the server too.
+              if (f.optLong("id") > 0)
+                vm.launch { runCatching { vm.api.call("DELETE", "/media/${f.optLong("id")}") } }
             },
             label = { Text(f.text("name")) },
             trailingIcon = {
