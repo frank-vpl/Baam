@@ -350,6 +350,11 @@ func TestWebSocketFanoutAndNotificationInbox(t *testing.T) {
 	if e != nil || !bytes.Contains(data, []byte("message.created")) {
 		t.Fatal(e, string(data))
 	}
+	// Clients need sender_id on the event itself (chat sound must not
+	// beep for my own messages without refetching the conversation).
+	if !bytes.Contains(data, []byte(fmt.Sprintf(`"sender_id":%d`, h.users[1].ID))) {
+		t.Fatal("message.created must carry sender_id", string(data))
+	}
 	var ns []Notification
 	_ = json.Unmarshal(h.call(h.two, "GET", "/notifications", nil, 200), &ns)
 	if len(ns) != 1 || ns[0].ConversationID != cid || ns[0].SenderID != h.users[1].ID {
