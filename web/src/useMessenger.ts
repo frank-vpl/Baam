@@ -28,6 +28,7 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
   // so a repeated socket notice cannot inflate a view count twice.
   const countedViews=useRef<Set<string>>(new Set());
   const queueWrites=useRef<Promise<void>>(Promise.resolve());
+  const reactChains=useRef(new Map<number,Promise<void>>());
   function updateQueue(change:(items:Pending[])=>Pending[]){
     const operation=queueWrites.current.then(async()=>{
       if(!active.current)return;
@@ -365,6 +366,17 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
     void process();
   }
   async function mutateMessage(message:Message,action:string,value?:unknown) {
+    if(action==='react'&&live){
+      const run=async()=>{
+        setData(d=>({...d,messages:{...d.messages,[message.conversation_id]:(d.messages[message.conversation_id]??[]).map(m=>m.id===message.id?{...m,reactions:toggleReaction(m.reactions,String(value??''))}:m)}}));
+        try{await call(`/messages/${message.id}/reaction`,'PUT',{emoji:value});}
+        catch(e){await fetchMessages(message.conversation_id).catch(()=>{});if(!(e instanceof ApiError&&e.status===404))throw e;return;}
+        await fetchMessages(message.conversation_id);
+      };
+      const chained=(reactChains.current.get(message.id)??Promise.resolve()).then(run,run);
+      reactChains.current.set(message.id,chained.catch(()=>{}));
+      return chained;
+    }
     // Reactions toggle optimistically: tapping my own chip again removes it
     // on screen immediately; the API call below persists the same toggle
     // (PUT with emoji:'' removes my reaction) and the refetch reconciles.
