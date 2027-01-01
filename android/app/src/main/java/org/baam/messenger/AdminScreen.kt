@@ -17,7 +17,7 @@ import org.json.JSONObject
 fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var tab by remember { mutableIntStateOf(0) }
   val permissions =
-    runCatching { JSONObject(vm.me?.optJSONObject("role") ?: JSONObject().text("permissions")) }
+    runCatching { JSONObject((vm.me?.optJSONObject("role") ?: JSONObject()).text("permissions").ifBlank { "{}" }) }
       .getOrDefault(JSONObject())
   val sections =
     listOf(
