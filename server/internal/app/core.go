@@ -56,10 +56,12 @@ type Limits struct {
 	RetentionDays int              `json:"retention_days"`
 	RetentionMode string           `json:"retention_mode"`
 	StoryDaily    int              `json:"story_daily"`
+	EditGroupHours   int           `json:"edit_group_hours"`
+	EditPrivateHours int           `json:"edit_private_hours"`
 }
 
 func defaults() Limits {
-	return Limits{Text: 4096, Caption: 1024, Upload: map[string]int64{"image": 10 << 20, "video": 100 << 20, "voice": 20 << 20, "music": 40 << 20, "document": 100 << 20, "avatar": 8 << 20}, RetentionMode: "both", StoryDaily: 20}
+	return Limits{Text: 4096, Caption: 1024, Upload: map[string]int64{"image": 10 << 20, "video": 100 << 20, "voice": 20 << 20, "music": 40 << 20, "document": 100 << 20, "avatar": 8 << 20}, RetentionMode: "both", StoryDaily: 20, EditGroupHours: 48, EditPrivateHours: 24}
 }
 
 var permissions = []string{"chat.send", "chat.image", "chat.video", "chat.voice", "chat.music", "chat.document", "chat.location", "chat.create_group", "chat.create_channel", "story.create", "admin.users", "admin.roles", "admin.settings", "admin.retention", "admin.reports", "admin.explore"}
@@ -206,7 +208,7 @@ func (a *App) Migrate() error {
 	if a.DB.Dialector.Name() == "mysql" {
 		migration = migration.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci")
 	}
-	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}); e != nil {
+	if e := migration.AutoMigrate(&User{}, &Role{}, &Session{}, &Conversation{}, &Member{}, &Invitation{}, &Message{}, &Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Media{}, &Poll{}, &Vote{}, &Contact{}, &Block{}, &Story{}, &MessageView{}, &Report{}, &Setting{}, &Notification{}, &Device{}, &Audit{}); e != nil {
 		return e
 	}
 	return a.DB.Transaction(func(tx *gorm.DB) error {
@@ -295,6 +297,18 @@ func (a *App) limitsFor(u User) Limits {
 	}
 	if n, ok := v["story_daily"]; ok {
 		l.StoryDaily = int(n)
+	}
+	if n, ok := v["edit_group_hours"]; ok {
+		l.EditGroupHours = int(n)
+	}
+	if n, ok := v["edit_private_hours"]; ok {
+		l.EditPrivateHours = int(n)
+	}
+	if l.EditGroupHours == 0 && v["edit_group_hours"] != 0 {
+		l.EditGroupHours = 48
+	}
+	if l.EditPrivateHours == 0 && v["edit_private_hours"] != 0 {
+		l.EditPrivateHours = 24
 	}
 	for k, n := range l.Upload {
 		if x, ok := v[k]; ok && x < n {
