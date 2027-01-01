@@ -178,8 +178,12 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       subtitle =
         when {
           vm.typing.isNotBlank() -> vm.typing
-          chat?.text("kind") == "channel" -> "کانال · ${chat.text("slug")}"
-          chat?.text("kind") == "group" -> "گروه · ${chat.text("slug")}"
+          chat?.text("kind") == "channel" ->
+            if (chat.optLong("member_count") > 0) "${compactCount(chat.optLong("member_count"))} عضو"
+            else "کانال · ${chat.text("slug")}"
+          chat?.text("kind") == "group" ->
+            if (chat.optLong("member_count") > 0) "${compactCount(chat.optLong("member_count"))} عضو"
+            else "گروه · ${chat.text("slug")}"
           else ->
             presenceLabel(
               chat?.optBoolean("peer_online") ?: false,
