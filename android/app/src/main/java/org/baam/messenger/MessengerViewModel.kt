@@ -1632,7 +1632,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                       if (senderId > 0 && senderId != userId && !muted) {
                         soundedMessageIds.add(mid)
                         if (soundedMessageIds.size > 200) soundedMessageIds.clear()
-                        ChatSound.playIncoming()
+                        ChatSound.playIncoming(api.context)
                       } else if (senderId == userId) {
                         soundedMessageIds.add(mid)
                       }
