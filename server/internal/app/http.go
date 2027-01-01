@@ -247,6 +247,9 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 }
 func (a *App) conversationView(c Conversation, u User) Conversation {
 	c.CanPost = c.Kind != "channel" || c.OwnerID == u.ID
+	if c.Kind == "group" || c.Kind == "channel" {
+		check(a.DB.Model(&Member{}).Where("conversation_id = ?", c.ID).Count(&c.MemberCount).Error)
+	}
 	var me Member
 	if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&me).Error == nil {
 		c.MyPermissions = me.Permissions
