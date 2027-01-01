@@ -72,7 +72,11 @@ func (a *App) stories(w http.ResponseWriter, r *http.Request, u User) {
 		_ = a.DB.First(&m, s.MediaID).Error
 		var author User
 		_ = a.DB.First(&author, s.UserID).Error
-		out = append(out, map[string]any{"id": s.ID, "user_id": s.UserID, "author": publicUser(author), "media": m, "caption": a.unseal(s.Caption), "audience": s.Audience, "expires_at": s.ExpiresAt})
+		kind := m.Kind
+		if s.MediaID == 0 {
+			kind = "text"
+		}
+		out = append(out, map[string]any{"id": s.ID, "user_id": s.UserID, "author": publicUser(author), "media": m, "kind": kind, "caption": a.unseal(s.Caption), "audience": s.Audience, "created_at": s.CreatedAt, "expires_at": s.ExpiresAt})
 	}
 	respond(w, 200, out)
 }
@@ -83,14 +87,30 @@ func (a *App) createStory(w http.ResponseWriter, r *http.Request, u User) {
 		Caption, Audience string
 	}
 	decode(r, &b)
-	if !contains([]string{"public", "contacts"}, b.Audience) || utf8.RuneCountInString(b.Caption) > a.limitsFor(u).Caption {
+	lim := a.limitsFor(u)
+	if !contains([]string{"public", "contacts"}, b.Audience) || utf8.RuneCountInString(b.Caption) > lim.Caption || (b.MediaID == 0 && !validName(b.Caption, lim.Caption)) {
 		fail(400, "invalid story")
 	}
 	s := Story{UserID: u.ID, MediaID: b.MediaID, Caption: a.seal(b.Caption), Audience: b.Audience, ExpiresAt: time.Now().Add(24 * time.Hour)}
 	check(a.DB.Transaction(func(tx *gorm.DB) error {
-		var m Media
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND purpose = ? AND removed = ?", b.MediaID, u.ID, "story", false).First(&m).Error; e != nil {
-			return APIError{400, "invalid story media"}
+		var owner User
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&owner, u.ID).Error; e != nil {
+			return e
+		}
+		if owner.RoleID != 1 && lim.StoryDaily > 0 {
+			var n int64
+			if e := tx.Model(&Story{}).Where("user_id = ? AND created_at >= ?", u.ID, time.Now().Add(-24*time.Hour)).Count(&n).Error; e != nil {
+				return e
+			}
+			if n >= int64(lim.StoryDaily) {
+				return APIError{429, "story daily limit reached"}
+			}
+		}
+		if b.MediaID > 0 {
+			var m Media
+			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_id = ? AND purpose = ? AND removed = ? AND kind IN ?", b.MediaID, u.ID, "story", false, []string{"image", "video"}).First(&m).Error; e != nil {
+				return APIError{400, "invalid story media"}
+			}
 		}
 		return tx.Create(&s).Error
 	}))
@@ -337,7 +357,7 @@ func (a *App) editRole(w http.ResponseWriter, r *http.Request, u User) {
 		fail(403, "cannot grant permissions you do not have")
 	}
 	for k, v := range b.Limits {
-		if v < 0 || !contains([]string{"text", "caption", "image", "video", "voice", "music", "document", "avatar"}, k) {
+		if v < 0 || !contains([]string{"text", "caption", "image", "video", "voice", "music", "document", "avatar", "story_daily"}, k) {
 			fail(400, "invalid role limit")
 		}
 	}
