@@ -365,7 +365,16 @@ func respond(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
-func publicUser(u User) User { u.Email = ""; return u }
+func publicUser(u User) User {
+	u.Email = ""
+	u.Online = u.LastSeenAt != nil && time.Since(*u.LastSeenAt) < 90*time.Second
+	return u
+}
+func (a *App) touchPresence(uid uint64) {
+	now := time.Now()
+	a.DB.Model(&User{}).Where("id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)", uid, now.Add(-30*time.Second)).
+		Update("last_seen_at", now)
+}
 func (a *App) authenticate(r *http.Request) User {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" || token == r.Header.Get("Authorization") {
@@ -379,6 +388,7 @@ func (a *App) authenticate(r *http.Request) User {
 	if a.DB.First(&u, s.UserID).Error != nil || u.Banned {
 		fail(401, "account unavailable")
 	}
+	a.touchPresence(u.ID)
 	return u
 }
 func (a *App) member(u User, cid uint64) (Conversation, Member) {
