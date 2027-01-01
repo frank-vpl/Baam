@@ -176,6 +176,7 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 		Name         *string
 		Username     *string
 		AllowInvites *bool  `json:"allow_invites"`
+		Bio          *string
 		OldPassword  string `json:"old_password"`
 		Password     string
 	}
@@ -196,6 +197,12 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	if b.AllowInvites != nil {
 		values["allow_invites"] = *b.AllowInvites
+	}
+	if b.Bio != nil {
+		if utf8.RuneCountInString(*b.Bio) > 200 {
+			fail(400, "bio too long")
+		}
+		values["bio"] = *b.Bio
 	}
 	if b.Password != "" {
 		if !passwordOK(u.Password, b.OldPassword) || !validPassword(b.Password) {
@@ -220,10 +227,22 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 }
 func (a *App) conversationView(c Conversation, u User) Conversation {
 	c.CanPost = c.Kind != "channel" || c.OwnerID == u.ID
-	if !c.CanPost {
-		var m Member
-		if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&m).Error == nil {
-			c.CanPost = perms(m.Permissions)["post"]
+	var me Member
+	if a.DB.Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).First(&me).Error == nil {
+		c.MyPermissions = me.Permissions
+		if !c.CanPost {
+			c.CanPost = perms(me.Permissions)["post"]
+		}
+		check(a.DB.Model(&Message{}).
+			Where("conversation_id = ? AND id > ? AND sender_id <> ? AND deleted = ? AND id NOT IN (?)",
+				c.ID, me.ReadID, u.ID, false,
+				a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID)).
+			Count(&c.UnreadCount).Error)
+		var last Message
+		if a.DB.Where("conversation_id = ? AND id NOT IN (?)", c.ID,
+			a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID)).
+			Order("id DESC").First(&last).Error == nil {
+			c.LastMessage = a.messageView(last, u)
 		}
 	}
 	if c.Kind == "direct" {
