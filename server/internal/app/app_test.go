@@ -170,8 +170,14 @@ func TestInvitationsPrivacyAndChannelPermissions(t *testing.T) {
 	h.call(h.two, "GET", path, nil, 404)
 	h.call(h.two, "POST", fmt.Sprintf("/invitations/%d", inv), map[string]bool{"accept": true}, 200)
 	h.call(h.two, "POST", path+"/messages", map[string]string{"client_id": "channel-01", "kind": "text", "body": "no permission"}, 403)
+	if !bytes.Contains(h.call(h.two, "GET", "/conversations", nil, 200), []byte(`"can_post":false`)) {
+		t.Fatal("plain channel member must see can_post=false")
+	}
 	h.call(h.one, "PATCH", fmt.Sprintf("%s/members/%d", path, h.users[2].ID), map[string]any{"permissions": map[string]bool{"post": true}}, 200)
 	h.call(h.two, "POST", path+"/messages", map[string]string{"client_id": "channel-02", "kind": "text", "body": "allowed"}, 201)
+	if !bytes.Contains(h.call(h.two, "GET", "/conversations", nil, 200), []byte(`"can_post":true`)) {
+		t.Fatal("channel admin with post permission must see can_post=true")
+	}
 	h.call(h.two, "PATCH", fmt.Sprintf("%s/members/%d", path, h.users[1].ID), map[string]any{"permissions": map[string]bool{"manage_admins": true}}, 403)
 	h.call(h.one, "PATCH", path, map[string]any{"visibility": "public"}, 200)
 	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/conversations/%d", cid), map[string]any{"explore": true, "badge": "pink"}, 200)
