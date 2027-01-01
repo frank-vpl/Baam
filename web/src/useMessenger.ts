@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, request } from './api';
+import { ApiError, defaultServer, request } from './api';
 import { clearAccount, read, write } from './db';
 import { initialDemo } from './demo';
 import type { Chat, Limits, Message, Pending, Session, Snapshot, Story, User } from './types';
@@ -7,8 +7,8 @@ import type { Chat, Limits, Message, Pending, Session, Snapshot, Story, User } f
 export const accountKey=(s:Session|null)=>s?`${s.server}|${s.user.id}|`:'demo|';
 export function useMessenger(session:Session|null,notice:(message:string)=>void) {
   const key=accountKey(session), live=!!session;
-  const [data,setData]=useState<Snapshot>(()=>session?{chats:[],messages:{},contacts:[],stories:[],user:session.user,drafts:{}}:initialDemo());
-  const [selected,setSelected]=useState<number|null>(session?null:11);
+  const [data,setData]=useState<Snapshot>(()=>session?{chats:[],messages:{},contacts:[],stories:[],user:session.user,drafts:{}}:defaultServer?{chats:[],messages:{},contacts:[],stories:[],user:{id:0,name:'بام',username:'baam'},drafts:{}}:initialDemo());
+  const [selected,setSelected]=useState<number|null>(session||defaultServer?null:11);
   const [outbox,setOutbox]=useState<Pending[]>([]);
   const [status,setStatus]=useState<'demo'|'syncing'|'online'|'offline'>(live?'syncing':'demo');
   const [loading,setLoading]=useState(false),[hydrated,setHydrated]=useState(false);
