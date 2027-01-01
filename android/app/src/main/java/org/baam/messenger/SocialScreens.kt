@@ -12,6 +12,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -201,7 +202,9 @@ fun StoriesScreen(vm: MessengerViewModel) {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(top = 12.dp),
     )
-    TextButton(onClick = { vm.loadStories(true) }) { Text("استوری‌های بیشتر") }
+    LaunchedEffect(vm.storyList.size) {
+      if (vm.storyList.size >= 30 && vm.storyList.size % 30 == 0) vm.loadStories(true)
+    }
   }
   viewerAuthor?.let { start ->
     StoryViewer(
@@ -453,6 +456,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var slug by remember(cid) { mutableStateOf(c.text("slug")) }
   var public by remember(cid) { mutableStateOf(c.text("visibility") == "public") }
   var members by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var membersEnd by remember { mutableStateOf(false) }
+  var membersLoading by remember { mutableStateOf(false) }
   var selectedMember by remember { mutableStateOf<JSONObject?>(null) }
   var identity by remember { mutableStateOf("") }
   var deleteConfirm by remember { mutableStateOf(false) }
@@ -495,7 +500,25 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       ?.optJSONObject("user")
   Column(Modifier.fillMaxSize()) {
     Header(if (direct) "اطلاعات کاربر" else "اطلاعات گفتگو", onBack)
+    val infoState = rememberLazyListState()
+    InfiniteScrollEffect(infoState, members.size + 6) {
+      if (!membersEnd && !membersLoading && members.isNotEmpty()) {
+        membersLoading = true
+        vm.launch {
+          try {
+            val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
+            val next = vm.api.list("/conversations/$cid/members?after=$last")
+            members =
+              (members + next).distinctBy { it.optJSONObject("user")?.optLong("id") ?: 0 }
+            if (next.size < 30) membersEnd = true
+          } finally {
+            membersLoading = false
+          }
+        }
+      }
+    }
     LazyColumn(
+      state = infoState,
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -703,21 +726,6 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 TextButton(onClick = { selectedMember = entry }) { Text("مدیریت") }
             },
           )
-        }
-        item {
-          TextButton(
-            onClick = {
-              vm.launch {
-                val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
-                members =
-                  (members + vm.api.list("/conversations/$cid/members?after=$last")).distinctBy {
-                    it.optJSONObject("user")?.optLong("id") ?: 0
-                  }
-              }
-            }
-          ) {
-            Text("اعضای بیشتر")
-          }
         }
         item {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
