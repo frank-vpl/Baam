@@ -136,6 +136,10 @@ class SessionStore(context: Context) {
 fun persianServerError(raw: String, code: Int): String {
   val e = raw.trim().lowercase()
   return when {
+    e.contains("storage connection") || e.contains("storage upload") -> "اتصال به ذخیره‌سازی ناموفق بود؛ اطلاعات FTP/S3 را بررسی کنید"
+    e.contains("invalid storage") -> "تنظیمات ذخیره‌سازی معتبر نیست"
+    e.contains("pin limit") -> "حداکثر ۵ گفتگو می‌توانید سنجاق کنید"
+    e.contains("forced channel") -> "کانال عضویت اجباری باید یک کانال باشد"
     e.contains("invalid credentials") -> "ایمیل یا رمز عبور اشتباه است"
     e.contains("too many login") -> "تلاش‌های ورود زیاد شد؛ کمی بعد دوباره امتحان کنید"
     e.contains("account unavailable") -> "این حساب در دسترس نیست"
