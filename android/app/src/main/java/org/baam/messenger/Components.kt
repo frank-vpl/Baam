@@ -139,6 +139,20 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 }
 
 /** آنلاین / آخرین بازدید امروز ۱۴:۳۰ / دیروز / تاریخ, device timezone. */
+/** Telegram-style compact count: 999, 1k, 3.6k, 12k, 1.2M. */
+fun compactCount(count: Long): String {
+  fun scaled(value: Double, suffix: String): String {
+    val text = if (value >= 100) "%.0f".format(java.util.Locale.US, value)
+      else "%.1f".format(java.util.Locale.US, value).removeSuffix(".0")
+    return text + suffix
+  }
+  return when {
+    count < 1000 -> count.toString()
+    count < 1_000_000 -> scaled(count / 1000.0, "k")
+    else -> scaled(count / 1_000_000.0, "M")
+  }
+}
+
 fun presenceLabel(online: Boolean, lastSeenRaw: String): String {
   if (online) return "آنلاین"
   val seen = parseServerTime(lastSeenRaw) ?: return "آفلاین"
