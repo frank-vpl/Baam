@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -427,6 +428,24 @@ func (a *App) closeReport(w http.ResponseWriter, r *http.Request, u User) {
 	check(a.DB.Model(&Report{}).Where("id = ?", id(r)).Update("closed", b.Closed).Error)
 	a.audit(u, "report.update", id(r))
 	respond(w, 200, map[string]bool{"ok": true})
+}
+// adminConversationSearch finds groups/channels by title, slug or id so the
+// admin explore tab can search first and then edit badge/explore.
+func (a *App) adminConversationSearch(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.explore")
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	query := a.DB.Where("kind <> ?", "direct").Order("id DESC").Limit(limit(r))
+	if q != "" {
+		like := "%" + q + "%"
+		if n, e := strconv.ParseUint(q, 10, 64); e == nil {
+			query = query.Where("LOWER(title) LIKE ? OR slug LIKE ? OR id = ?", like, like, n)
+		} else {
+			query = query.Where("LOWER(title) LIKE ? OR slug LIKE ?", like, like)
+		}
+	}
+	var cs []Conversation
+	check(query.Find(&cs).Error)
+	respond(w, 200, cs)
 }
 func (a *App) adminConversation(w http.ResponseWriter, r *http.Request, u User) {
 	a.require(u, "admin.explore")
