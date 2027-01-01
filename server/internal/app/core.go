@@ -55,10 +55,11 @@ type Limits struct {
 	Upload        map[string]int64 `json:"upload"`
 	RetentionDays int              `json:"retention_days"`
 	RetentionMode string           `json:"retention_mode"`
+	StoryDaily    int              `json:"story_daily"`
 }
 
 func defaults() Limits {
-	return Limits{Text: 4096, Caption: 1024, Upload: map[string]int64{"image": 10 << 20, "video": 100 << 20, "voice": 20 << 20, "music": 40 << 20, "document": 100 << 20, "avatar": 8 << 20}, RetentionMode: "both"}
+	return Limits{Text: 4096, Caption: 1024, Upload: map[string]int64{"image": 10 << 20, "video": 100 << 20, "voice": 20 << 20, "music": 40 << 20, "document": 100 << 20, "avatar": 8 << 20}, RetentionMode: "both", StoryDaily: 20}
 }
 
 var permissions = []string{"chat.send", "chat.image", "chat.video", "chat.voice", "chat.music", "chat.document", "chat.location", "chat.create_group", "chat.create_channel", "story.create", "admin.users", "admin.roles", "admin.settings", "admin.retention", "admin.reports", "admin.explore"}
@@ -291,6 +292,9 @@ func (a *App) limitsFor(u User) Limits {
 	}
 	if n, ok := v["caption"]; ok && n < int64(l.Caption) {
 		l.Caption = int(n)
+	}
+	if n, ok := v["story_daily"]; ok {
+		l.StoryDaily = int(n)
 	}
 	for k, n := range l.Upload {
 		if x, ok := v[k]; ok && x < n {
