@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -52,20 +53,32 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
 @Composable
 fun AdminUsers(vm: MessengerViewModel) {
   var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var usersEnd by remember { mutableStateOf(false) }
+  var usersLoading by remember { mutableStateOf(false) }
   var q by remember { mutableStateOf("") }
   var selected by remember { mutableStateOf<JSONObject?>(null) }
   fun load(more: Boolean = false) {
+    if (more && (usersEnd || usersLoading)) return
+    if (!more) usersEnd = false
+    usersLoading = true
     vm.launch {
-      val before = if (more && users.isNotEmpty()) "&before=${users.lastOrNull()?.optLong("id") ?: 0}" else ""
-      val next = vm.api.list("/admin/users?q=${android.net.Uri.encode(q)}$before")
-      users = if (more) (users + next).distinctBy { it.optLong("id") } else next
+      try {
+        val before = if (more && users.isNotEmpty()) "&before=${users.lastOrNull()?.optLong("id") ?: 0}" else ""
+        val next = vm.api.list("/admin/users?q=${android.net.Uri.encode(q)}$before")
+        users = if (more) (users + next).distinctBy { it.optLong("id") } else next
+        if (next.size < 30) usersEnd = true
+      } finally {
+        usersLoading = false
+      }
     }
   }
   LaunchedEffect(Unit) { load() }
   Column(Modifier.padding(16.dp)) {
     Field(q, { q = it }, "نام، آیدی یا ایمیل")
     TextButton(onClick = { load() }) { Text("جستجو") }
-    LazyColumn {
+    val usersState = rememberLazyListState()
+    InfiniteScrollEffect(usersState, users.size) { load(true) }
+    LazyColumn(state = usersState) {
       items(users, key = { it.optLong("id") }) { u ->
         ListItem(
           headlineContent = {
@@ -83,7 +96,6 @@ fun AdminUsers(vm: MessengerViewModel) {
           trailingContent = { TextButton(onClick = { selected = u }) { Text("ویرایش") } },
         )
       }
-      item { TextButton(onClick = { load(true) }) { Text("کاربران بیشتر") } }
     }
   }
   selected?.let {
@@ -200,10 +212,16 @@ fun UserDialog(
 @Composable
 fun AdminRoles(vm: MessengerViewModel) {
   var roles by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var rolesEnd by remember { mutableStateOf(false) }
+  var rolesLoading by remember { mutableStateOf(false) }
   var options by remember { mutableStateOf<List<String>>(emptyList()) }
   var selected by remember { mutableStateOf<JSONObject?>(null) }
   fun load(more: Boolean = false) {
+    if (more && (rolesEnd || rolesLoading)) return
+    if (!more) rolesEnd = false
+    rolesLoading = true
     vm.launch {
+      try {
       val r =
         vm.api.json(
           "GET",
@@ -214,6 +232,10 @@ fun AdminRoles(vm: MessengerViewModel) {
       roles = if (more) roles + next else next
       options =
         (r.optJSONArray("permissions")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())
+      if (next.size < 30) rolesEnd = true
+      } finally {
+        rolesLoading = false
+      }
     }
   }
   LaunchedEffect(Unit) { load() }
@@ -224,7 +246,9 @@ fun AdminRoles(vm: MessengerViewModel) {
     ) {
       Text("نقش تازه")
     }
-    LazyColumn {
+    val rolesState = rememberLazyListState()
+    InfiniteScrollEffect(rolesState, roles.size) { load(true) }
+    LazyColumn(state = rolesState) {
       items(roles, key = { it.optLong("id") }) { r ->
         ListItem(
           headlineContent = { Text("${r.optLong("id")} · ${r.text("name")}") },
@@ -235,7 +259,6 @@ fun AdminRoles(vm: MessengerViewModel) {
           },
         )
       }
-      item { TextButton(onClick = { load(true) }) { Text("بیشتر") } }
     }
   }
   selected?.let {
