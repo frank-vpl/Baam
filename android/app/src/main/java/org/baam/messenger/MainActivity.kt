@@ -160,7 +160,7 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
   }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
   LaunchedEffect(vm.me != null) {
-    if (vm.me != null && Build.VERSION.SDK_INT >= 33)
+    if (vm.me != null && Build.VERSION.SDK_INT >= 33 && notificationsEnabled(vm.api.context))
       permission.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
   // Like CCloud Android (root fitsSystemWindows): targetSdk 37 forces
@@ -1311,6 +1311,10 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
   var confirmClearCache by remember { mutableStateOf(false) }
   var cacheTick by remember { mutableIntStateOf(0) }
   val cacheContext = androidx.compose.ui.platform.LocalContext.current
+  var notificationsOn by
+    remember { mutableStateOf(notificationsEnabled(cacheContext)) }
+  val notificationPermission =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
   val cacheSize =
     remember(cacheTick) {
       fun dirSize(f: java.io.File?): Long =
@@ -1452,6 +1456,32 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     )
     // Appearance, like CCloud Android: system / light / dark, persisted.
     Text("تنظیمات برنامه", style = MaterialTheme.typography.titleMedium)
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text("🔔  اعلان‌ها", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            if (notificationsOn) "اعلان پیام‌های جدید روشن است" else "اعلان پیام‌های جدید خاموش است",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Switch(
+          notificationsOn,
+          {
+            notificationsOn = it
+            setNotificationsEnabled(cacheContext, it)
+            if (it && Build.VERSION.SDK_INT >= 33)
+              notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            vm.error = if (it) "اعلان‌ها روشن شد ✓" else "اعلان‌ها خاموش شد"
+          },
+          colors = signalSwitchColors(),
+        )
+      }
+    }
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
       Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("🎨  ظاهر برنامه", style = MaterialTheme.typography.bodyLarge)
