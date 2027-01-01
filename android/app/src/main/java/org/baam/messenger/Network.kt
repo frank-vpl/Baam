@@ -127,6 +127,71 @@ class SessionStore(context: Context) {
     }
 }
 
+
+/** Map raw server (English) errors to clear Persian messages. */
+fun persianServerError(raw: String, code: Int): String {
+  val e = raw.trim().lowercase()
+  return when {
+    e.contains("invalid credentials") -> "ایمیل یا رمز عبور اشتباه است"
+    e.contains("too many login") -> "تلاش‌های ورود زیاد شد؛ کمی بعد دوباره امتحان کنید"
+    e.contains("account unavailable") -> "این حساب در دسترس نیست"
+    e.contains("session expired") || e.contains("authentication required") ->
+      "نشست شما منقضی شده است؛ دوباره وارد شوید"
+    e.contains("email or username unavailable") || e.contains("value already in use") ->
+      "این ایمیل یا آیدی قبلاً استفاده شده است"
+    e.contains("invalid registration") || e.contains("password") ->
+      "اطلاعات ثبت‌نام معتبر نیست؛ رمز عبور باید حداقل ۱۰ کاراکتر باشد"
+    e.contains("invalid email") -> "ایمیل معتبر نیست"
+    e.contains("invalid username") || e.contains("invalid slug") -> "آیدی معتبر نیست"
+    e.contains("invalid name") || e.contains("invalid title") -> "نام معتبر نیست"
+    e.contains("access denied") || e.contains("permission denied") ||
+      e.contains("chat permission denied") -> "اجازهٔ انجام این کار را ندارید"
+    e.contains("only the owner") || e.contains("owner required") ->
+      "فقط مالک می‌تواند این کار را انجام دهد"
+    e.contains("owner must transfer") ->
+      "مالک باید پیش از خروج، مالکیت را منتقل کند"
+    e.contains("already a member") -> "قبلاً عضو این گفتگو هستید"
+    e.contains("user not found") -> "کاربر پیدا نشد"
+    e.contains("conversation not found") || e.contains("group or channel not found") ||
+      e.contains("public conversation not found") -> "گفتگو پیدا نشد"
+    e.contains("message not found") -> "پیام پیدا نشد"
+    e.contains("media not found") || e.contains("file unavailable") ||
+      e.contains("file expired") -> "فایل پیدا نشد یا منقضی شده است"
+    e.contains("member not found") -> "عضو پیدا نشد"
+    e.contains("invitation not found") -> "دعوت پیدا نشد"
+    e.contains("invitations disabled") -> "دعوت در این گفتگو غیرفعال است"
+    e.contains("direct messaging unavailable") || e.contains("direct chat unavailable") ->
+      "گفتگوی خصوصی با این کاربر ممکن نیست"
+    e.contains("cannot add yourself") -> "نمی‌توانید خودتان را اضافه کنید"
+    e.contains("cannot block yourself") -> "نمی‌توانید خودتان را مسدود کنید"
+    e.contains("empty message") -> "پیام خالی است"
+    e.contains("deleted message") -> "این پیام حذف شده است"
+    e.contains("message cannot be edited") -> "این پیام قابل ویرایش نیست"
+    e.contains("only the sender") -> "فقط فرستنده می‌تواند این پیام را برای همه حذف کند"
+    e.contains("image too large") -> "حجم عکس بیش از حد مجاز است"
+    e.contains("invalid image") || e.contains("cannot decode avatar") ||
+      e.contains("invalid avatar") -> "عکس معتبر نیست"
+    e.contains("unsupported audio") -> "قالب پیام صوتی پشتیبانی نمی‌شود"
+    e.contains("unsupported video") -> "قالب ویدیو پشتیبانی نمی‌شود؛ آن را به‌صورت فایل بفرستید"
+    e.contains("uploads disabled") -> "بارگذاری این نوع فایل غیرفعال است"
+    e.contains("rate exceeded") || e.contains("too many requests") ||
+      e.contains("report limit") -> "درخواست‌ها زیاد شد؛ کمی بعد دوباره امتحان کنید"
+    e.contains("server busy") || e.contains("upload queue busy") ||
+      e.contains("too many connections") -> "سرور شلوغ است؛ کمی بعد دوباره امتحان کنید"
+    e.contains("internal server error") -> "خطای داخلی سرور؛ کمی بعد دوباره امتحان کنید"
+    e.contains("not found") -> "پیدا نشد"
+    code == 401 -> "ایمیل یا رمز عبور اشتباه است"
+    code == 403 -> "اجازهٔ انجام این کار را ندارید"
+    code == 404 -> "پیدا نشد"
+    code == 409 -> "این مقدار قبلاً استفاده شده است"
+    code == 413 -> "حجم فایل بیش از حد مجاز است"
+    code == 429 -> "درخواست‌ها زیاد شد؛ کمی بعد دوباره امتحان کنید"
+    code >= 500 -> "خطای سرور؛ کمی بعد دوباره امتحان کنید"
+    e.isNotEmpty() && e.any { it in '\u0600'..'\u06FF' } -> raw.trim()
+    else -> "انجام نشد؛ دوباره امتحان کنید"
+  }
+}
+
 class Api(val context: Context) {
   val store = SessionStore(context)
   val client =
@@ -156,7 +221,7 @@ class Api(val context: Context) {
         if (!r.isSuccessful) {
           if (r.code == 401) store.token = ""
           throw IOException(
-            runCatching { JSONObject(text).text("error") }.getOrDefault("خطای ارتباط: ${r.code}")
+            persianServerError(runCatching { JSONObject(text).text("error") }.getOrDefault(""), r.code)
           )
         }
         text
@@ -220,7 +285,7 @@ class Api(val context: Context) {
           val raw = r.body?.string().orEmpty()
           if (!r.isSuccessful)
             throw IOException(
-              runCatching { JSONObject(raw).text("error") }.getOrDefault("بارگذاری انجام نشد")
+              persianServerError(runCatching { JSONObject(raw).text("error") }.getOrDefault(""), r.code)
             )
           JSONObject(raw)
         }
