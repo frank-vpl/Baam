@@ -304,7 +304,7 @@ fun RoleDialog(
           "محدودیت نقش؛ خالی = سقف عمومی. حجم‌ها برحسب بایت.",
           style = MaterialTheme.typography.bodySmall,
         )
-        listOf("text", "caption", "image", "video", "voice", "music", "document", "avatar", "story_daily")
+        listOf("text", "caption", "image", "video", "voice", "music", "document", "avatar", "story_daily", "edit_group_hours", "edit_private_hours")
           .forEach { k ->
             Field(
               limits.text(k),
@@ -312,7 +312,7 @@ fun RoleDialog(
                 limits =
                   JSONObject(limits.toString()).apply { if (s.isBlank()) remove(k) else put(k, s) }
               },
-              when (k) { "text" -> "طول متن"; "caption" -> "طول کپشن"; "story_daily" -> "سقف استوری روزانه (۰ = نامحدود، خالی = ۲۰)"; else -> k },
+              when (k) { "text" -> "طول متن"; "caption" -> "طول کپشن"; "story_daily" -> "سقف استوری روزانه (۰ = نامحدود، خالی = ۲۰)"; "edit_group_hours" -> "مهلت ویرایش گروه/کانال ساعت (پیش‌فرض ۴۸، ۰ = نامحدود)"; "edit_private_hours" -> "مهلت ویرایش خصوصی ساعت (پیش‌فرض ۲۴، ۰ = نامحدود)"; else -> k },
             )
           }
         if (role.optLong("id") > 2)
