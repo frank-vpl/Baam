@@ -1259,6 +1259,16 @@ fun MessageActions(
 ) {
   val clipboard = LocalClipboardManager.current
   var confirm by remember { mutableStateOf<String?>(null) }
+  val chat = vm.selected
+  val mine = m.optLong("sender_id") == vm.userId && vm.userId > 0
+  val myPerms =
+    remember(chat?.optLong("id")) {
+      runCatching { JSONObject(chat?.text("my_permissions")?.ifBlank { "{}" } ?: "{}") }
+        .getOrDefault(JSONObject())
+    }
+  val isOwner = vm.userId > 0 && chat?.optLong("owner_id") == vm.userId
+  fun allowed(perm: String) =
+    chat?.text("kind") == "direct" || isOwner || myPerms.optBoolean(perm)
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
@@ -1282,6 +1292,9 @@ fun MessageActions(
     },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
+        if (
+          chat?.text("kind") != "channel" || chat.optBoolean("can_post") || isOwner
+        )
         ActionRow(R.drawable.ic_reply, "پاسخ") {
           vm.reply = m
           vm.editing = null
@@ -1304,14 +1317,16 @@ fun MessageActions(
             vm.reply = null
             onDismiss()
           }
+        if (allowed("pin"))
         ActionRow(R.drawable.ic_pin, "سنجاق") {
           vm.messageAction(m, "pin")
           onDismiss()
         }
-        ActionRow(R.drawable.ic_flag, "گزارش") { confirm = "report" }
+        if (!mine) ActionRow(R.drawable.ic_flag, "گزارش") { confirm = "report" }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ActionRow(R.drawable.ic_delete, "حذف برای من", danger = true) { confirm = "self" }
-        ActionRow(R.drawable.ic_delete, "حذف برای همه", danger = true) { confirm = "all" }
+        if (mine || allowed("delete_messages"))
+          ActionRow(R.drawable.ic_delete, "حذف برای همه", danger = true) { confirm = "all" }
       }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
