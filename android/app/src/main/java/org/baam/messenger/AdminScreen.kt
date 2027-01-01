@@ -539,32 +539,153 @@ fun AdminRetention(vm: MessengerViewModel) {
   var days by remember { mutableStateOf("7") }
   var mode by remember { mutableStateOf("both") }
   var preview by remember { mutableStateOf<JSONObject?>(null) }
-  Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text("پاک‌سازی قدیمی‌ها", style = MaterialTheme.typography.titleLarge)
-    Field(days, { days = it }, "قدیمی‌تر از چند روز؟ ۳، ۷، ۱۰، ۲۰…")
-    ModePicker(mode) { mode = it }
-    Text(
-      "عکس فعال کاربران، گروه‌ها و کانال‌ها از پاک‌سازی پیام‌ها مستثناست. " +
-        "کانال‌هایی که در بخش اکسپلور «معاف از پاک‌سازی» شده‌اند هم پیام و فایلشان حذف نمی‌شود."
-    )
-    Button(
-      colors = signalButtonColors(),
-      onClick = {
-        vm.launch {
-          preview =
-            vm.api.json(
-              "POST",
-              "/admin/retention",
-              obj(
-                "days" to (days.toIntOrNull() ?: error("تعداد روز نامعتبر")),
-                "mode" to mode,
-                "dry_run" to true,
-              ),
-            )
+  var exempt by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var exemptEnd by remember { mutableStateOf(false) }
+  var query by remember { mutableStateOf("") }
+  var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  fun loadExempt(more: Boolean = false) {
+    if (more && exemptEnd) return
+    vm.launch {
+      val before =
+        if (more && exempt.isNotEmpty()) "?before=${exempt.last().optLong("id")}" else ""
+      val next = vm.api.list("/admin/cleanup-exempt$before")
+      exempt = if (more) (exempt + next).distinctBy { it.optLong("id") } else next
+      if (next.size < 30) exemptEnd = true
+    }
+  }
+  fun search() {
+    vm.launch {
+      results = vm.api.list("/admin/conversations?q=${android.net.Uri.encode(query.trim())}")
+    }
+  }
+  fun setExempt(c: JSONObject, value: Boolean) {
+    vm.launch {
+      vm.api.call(
+        "PATCH",
+        "/admin/conversations/${c.optLong("id")}",
+        obj("cleanup_exempt" to value),
+      )
+      vm.error =
+        if (value) "«${c.text("title")}» از پاک‌سازی معاف شد ✓"
+        else "معافیت «${c.text("title")}» برداشته شد ✓"
+      exemptEnd = false
+      loadExempt()
+      if (results.isNotEmpty()) search()
+    }
+  }
+  LaunchedEffect(Unit) { loadExempt() }
+  LazyColumn(
+    Modifier.fillMaxSize().padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    item { Text("پاک‌سازی قدیمی‌ها", style = MaterialTheme.typography.titleLarge) }
+    item { Field(days, { days = it }, "قدیمی‌تر از چند روز؟ ۳، ۷، ۱۰، ۲۰…") }
+    item { ModePicker(mode) { mode = it } }
+    item {
+      Text(
+        "عکس پروفایل کاربران و عکس گروه‌ها و کانال‌ها همیشه از پاک‌سازی فایل‌ها مستثناست. " +
+          "گروه‌ها و کانال‌های معاف زیر هم پیام و فایلشان حذف نمی‌شود."
+      )
+    }
+    item {
+      Button(
+        colors = signalButtonColors(),
+        onClick = {
+          vm.launch {
+            preview =
+              vm.api.json(
+                "POST",
+                "/admin/retention",
+                obj(
+                  "days" to (days.toIntOrNull() ?: error("تعداد روز نامعتبر")),
+                  "mode" to mode,
+                  "dry_run" to true,
+                ),
+              )
+          }
+        },
+      ) {
+        Text("پیش‌نمایش حذف")
+      }
+    }
+    item { Text("معاف از پاک‌سازی", style = MaterialTheme.typography.titleMedium) }
+    item {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f)) { Field(query, { query = it }, "جستجوی گروه یا کانال برای افزودن") }
+        Button(
+          onClick = { search() },
+          shape = RoundedCornerShape(20.dp),
+          colors = signalButtonColors(),
+          modifier = Modifier.height(52.dp),
+        ) {
+          Text("جستجو")
         }
       }
-    ) {
-      Text("پیش‌نمایش حذف")
+    }
+    items(results, key = { "search-${it.optLong("id")}" }) { c ->
+      val isExempt = c.optBoolean("cleanup_exempt")
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Avatar(vm, c.text("title"), c.optLong("avatar_id"), 46)
+          Column(Modifier.weight(1f)) {
+            Text(c.text("title"), style = MaterialTheme.typography.titleMedium)
+            Text(
+              (if (c.text("kind") == "channel") "کانال" else "گروه") + " · @${c.text("slug")}",
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          Switch(isExempt, { setExempt(c, it) }, colors = signalSwitchColors())
+        }
+      }
+    }
+    if (exempt.isEmpty()) {
+      item {
+        Text(
+          "هنوز گروه یا کانالی معاف نشده است.",
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+    items(exempt, key = { "exempt-${it.optLong("id")}" }) { c ->
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Avatar(vm, c.text("title"), c.optLong("avatar_id"), 46)
+          Column(Modifier.weight(1f)) {
+            Text(c.text("title"), style = MaterialTheme.typography.titleMedium)
+            Text(
+              (if (c.text("kind") == "channel") "کانال" else "گروه") +
+                " · @${c.text("slug")} · معاف از پاک‌سازی",
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          TextButton(onClick = { setExempt(c, false) }) { Text("حذف معافیت") }
+        }
+      }
+    }
+    if (!exemptEnd && exempt.isNotEmpty()) {
+      item {
+        OutlinedButton(onClick = { loadExempt(true) }, modifier = Modifier.fillMaxWidth()) {
+          Text("نمایش بیشتر")
+        }
+      }
     }
   }
   preview?.let { p ->
