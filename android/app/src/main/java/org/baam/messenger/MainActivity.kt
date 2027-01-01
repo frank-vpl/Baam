@@ -9,12 +9,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +63,31 @@ import org.json.JSONObject
 /** Signal blue. */
 val SignalBlue = Color(0xFF0A84FF)
 val IosGreen = Color(0xFF30D158)
+
+/**
+ * Fixed bottom-navigation geometry. The bar height never depends on label
+ * length, font scale or which tab is selected, so the tabs, the FAB and
+ * snackbars can all be positioned from these constants instead of
+ * hard-coded offsets that drift when the bar changes size.
+ */
+private val BottomNavHeight = 76.dp
+private val BottomNavTopGap = 8.dp
+private val BottomNavBottomGap = 10.dp
+
+/** Space the floating bar reserves above the navigation-bar inset. */
+private val BottomNavReservedHeight =
+  BottomNavHeight + BottomNavTopGap + BottomNavBottomGap
+
+/**
+ * Insets that must stay clear at the bottom edge: the system navigation
+ * bar (gesture pill or 3-button bar, whichever the device uses) plus the
+ * caption/task bar on large-screen modes. Applied exactly once, by the
+ * bottom-most element of each screen — never also by a parent, or the
+ * bar floats a whole navigation-bar height too high.
+ */
+@Composable
+private fun bottomSafeInsets(): WindowInsets =
+  WindowInsets.navigationBars.union(WindowInsets.captionBar)
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,6 +178,7 @@ fun BaamTheme(themeMode: String = "system", content: @Composable () -> Unit) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String) -> Unit = {}) {
   val snackbar = remember { SnackbarHostState() }
@@ -163,31 +196,61 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
     if (vm.me != null && Build.VERSION.SDK_INT >= 33 && notificationsEnabled(vm.api.context))
       permission.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
-  // Like CCloud Android (root fitsSystemWindows): targetSdk 37 forces
-  // edge-to-edge, so pad the whole layout by system bars + cutout exactly
-  // once here. Top bar then sits below the status bar and the bottom
-  // navigation above the system navigation bar on every size/gesture mode.
+  // targetSdk 37 forces edge-to-edge, so insets are applied by hand,
+  // each exactly once: status bar + cutout (top and sides) here at the
+  // root, and the bottom inset by whichever element sits at the bottom
+  // edge — the bottom navigation on Home, a safe-area wrapper on every
+  // other screen. Splitting it this way keeps the navigation bar glued
+  // to the system navigation bar in gesture and 3-button modes alike,
+  // instead of floating by whatever a parent happened to pad.
+  val selected = vm.selected
+  val homeVisible = vm.me != null && !admin && selected == null
   Scaffold(
-    snackbarHost = { SnackbarHost(snackbar) },
+    snackbarHost = {
+      // Above the navigation bar / keyboard, and above the floating
+      // bottom navigation while it is on screen, never on top of it.
+      SnackbarHost(
+        snackbar,
+        modifier =
+          Modifier.windowInsetsPadding(bottomSafeInsets().union(WindowInsets.ime))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(
+              bottom =
+                if (homeVisible && !WindowInsets.isImeVisible) BottomNavReservedHeight
+                else 0.dp
+            ),
+      )
+    },
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
   ) { padding ->
     Column(
       Modifier.fillMaxSize().padding(padding)
-        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+        .windowInsetsPadding(
+          WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        )
     ) {
       AudioMiniPlayer()
-      val selected = vm.selected
-      when {
-        vm.booting && vm.me == null -> BootLoadingScreen()
-        vm.me == null -> AuthScreen(vm)
-        admin -> AdminScreen(vm, onBack = { admin = false })
-        info && selected != null -> ChatInfoScreen(vm, onBack = { info = false })
-        selected != null ->
-          key(selected.optLong("id").toString() + ":" + selected.text("pending_identity")) {
-            ChatScreen(vm, onBack = { vm.selected = null }, onInfo = { info = true })
-          }
-        else -> HomeScreen(vm, onAdmin = { admin = true }, themeMode = themeMode, onTheme = onTheme)
+      // Weighted, so a visible mini-player shrinks the screen below it
+      // instead of pushing its bottom edge (and the bottom navigation)
+      // off the display; fillMaxSize screens get exactly this box.
+      Box(Modifier.weight(1f).fillMaxWidth()) {
+        when {
+          vm.booting && vm.me == null -> SafeBottom { BootLoadingScreen() }
+          vm.me == null -> SafeBottom { AuthScreen(vm) }
+          admin -> SafeBottom { AdminScreen(vm, onBack = { admin = false }) }
+          info && selected != null -> SafeBottom { ChatInfoScreen(vm, onBack = { info = false }) }
+          selected != null ->
+            SafeBottom {
+              key(selected.optLong("id").toString() + ":" + selected.text("pending_identity")) {
+                ChatScreen(vm, onBack = { vm.selected = null }, onInfo = { info = true })
+              }
+            }
+          // Home owns its bottom inset: the navigation bar pads itself
+          // by navigationBars, and its content by the keyboard.
+          else -> HomeScreen(vm, onAdmin = { admin = true }, themeMode = themeMode, onTheme = onTheme)
+        }
       }
     }
   }
@@ -197,6 +260,26 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
       info -> info = false
       else -> vm.selected = null
     }
+  }
+}
+
+/**
+ * Bottom safe area for screens without their own bottom bar: content
+ * ends above the system navigation bar, and above the keyboard while it
+ * is open (the larger of the two, never their sum). Insets consumed
+ * here are not re-applied inside, so ChatScreen's own imePadding adds
+ * nothing on top of this.
+ */
+@Composable
+private fun SafeBottom(content: @Composable () -> Unit) {
+  Box(
+    Modifier.fillMaxSize()
+      .windowInsetsPadding(
+        bottomSafeInsets().union(WindowInsets.ime)
+          .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+      )
+  ) {
+    content()
   }
 }
 
@@ -656,8 +739,6 @@ fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
         ImageRequest.Builder(context)
           .data(vm.api.mediaUrl(id))
           .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .diskCachePolicy(CachePolicy.DISABLED)
-          .memoryCachePolicy(CachePolicy.DISABLED)
           .build(),
         contentDescription = "تصویر $name",
         modifier = Modifier.fillMaxSize(),
@@ -814,12 +895,113 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
   }
 }
 
+private val bottomNavTabs =
+  listOf(
+    "گفتگوها" to R.drawable.ic_chat,
+    "استوری" to R.drawable.ic_camera,
+    "اکسپلور" to R.drawable.ic_explore,
+    "مخاطبان" to R.drawable.ic_people,
+    "حساب" to R.drawable.ic_person,
+  )
+
+/**
+ * Floating bottom navigation with a fully fixed layout: constant bar
+ * height, five equal-width tabs (weight 1f each, so label length can
+ * never shift a neighbour), a fixed-size indicator pill and single-line
+ * labels that ellipsize instead of wrapping. The container pads itself
+ * by the navigation-bar inset, so the pill always sits the same gap
+ * above the gesture pill / 3-button bar, and because it is in the
+ * layout flow (not an overlay) tab content ends above it.
+ */
+@Composable
+private fun BaamBottomNavigation(selectedTab: Int, onTab: (Int) -> Unit) {
+  Box(
+    Modifier.fillMaxWidth()
+      .windowInsetsPadding(bottomSafeInsets())
+      .padding(
+        start = 14.dp,
+        end = 14.dp,
+        top = BottomNavTopGap,
+        bottom = BottomNavBottomGap,
+      )
+  ) {
+    Surface(
+      shape = RoundedCornerShape(28.dp),
+      color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      shadowElevation = 10.dp,
+      tonalElevation = 0.dp,
+      border =
+        BorderStroke(
+          1.dp,
+          MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
+      modifier = Modifier.fillMaxWidth().height(BottomNavHeight),
+    ) {
+      Row(
+        Modifier.fillMaxSize().padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        bottomNavTabs.forEachIndexed { index, (title, icon) ->
+          val selected = selectedTab == index
+          val tint =
+            if (selected) SignalBlue else MaterialTheme.colorScheme.onSurfaceVariant
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(22.dp))
+                .selectable(selected = selected, role = Role.Tab) { onTab(index) }
+                .padding(horizontal = 2.dp, vertical = 7.dp),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(32.dp)
+                  .clip(RoundedCornerShape(16.dp))
+                  .background(
+                    if (selected) SignalBlue.copy(alpha = 0.16f) else Color.Transparent
+                  ),
+            ) {
+              Icon(
+                painterResource(icon),
+                contentDescription = title,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+              )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+              title,
+              style = MaterialTheme.typography.labelMedium,
+              color = tint,
+              fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = "system", onTheme: (String) -> Unit = {}) {
   var tab by remember { mutableIntStateOf(0) }
   var create by remember { mutableStateOf(false) }
   var search by remember { mutableStateOf("") }
   var declineInvite by remember { mutableStateOf<JSONObject?>(null) }
+  // Boolean only: reading the raw IME inset here would recompose the
+  // whole tab content on every frame of the keyboard animation.
+  val imeVisible = WindowInsets.isImeVisible
   LaunchedEffect(Unit) { runCatching { vm.loadStories(); vm.loadContacts() } }
   Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -832,7 +1014,10 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
       ) {
         RoundIconButton(R.drawable.ic_edit, "گفتگوی تازه") { create = true }
       }
-      Box(Modifier.weight(1f)) {
+      // In the layout flow above the bottom navigation, so tab content
+      // can never slide underneath it; imePadding ends it exactly at
+      // the top of the keyboard while typing (search, caption, profile).
+      Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
         when (tab) {
           0 ->
             Column {
@@ -860,6 +1045,30 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                   ),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
               )
+              // Server-side chat-list filters; hidden while searching,
+              // when the list shows public search results instead.
+              if (search.isBlank())
+                LazyRow(
+                  contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  items(
+                    listOf(
+                      "all" to "همه",
+                      "unread" to "خوانده‌نشده",
+                      "groups" to "گروه‌ها",
+                      "channels" to "کانال‌ها",
+                    ),
+                    key = { it.first },
+                  ) { (key, label) ->
+                    FilterChip(
+                      selected = vm.chatFilter == key,
+                      onClick = { vm.setChatFilter(key) },
+                      label = { Text(label) },
+                      colors = signalChipColors(),
+                    )
+                  }
+                }
               if (search.isNotBlank())
                 TextButton(
                   onClick = { vm.search(search) },
@@ -906,8 +1115,14 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                 }
               }
               val chatListState = rememberLazyListState()
+              // A new filter is a new list: start from its top.
+              LaunchedEffect(vm.chatFilter) { chatListState.scrollToItem(0) }
               InfiniteScrollEffect(chatListState, vm.chats.size) { vm.loadMoreChats() }
-              LazyColumn(state = chatListState, modifier = Modifier.weight(1f)) {
+              LazyColumn(
+                state = chatListState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 12.dp),
+              ) {
                 if (search.isNotBlank()) {
                   items(vm.searchResults, key = { "search-${it.optLong("id")}" }) { c ->
                     ChatTile(vm, c) { vm.join(c.text("slug")) }
@@ -951,15 +1166,27 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                          "هنوز گفتگویی نداری",
+                          when {
+                            vm.busy -> "در حال بارگذاری…"
+                            vm.chatFilter == "unread" -> "گفتگوی خوانده‌نشده‌ای نداری"
+                            vm.chatFilter == "groups" -> "هنوز گروهی نداری"
+                            vm.chatFilter == "channels" -> "هنوز کانالی نداری"
+                            else -> "هنوز گفتگویی نداری"
+                          },
                           style = MaterialTheme.typography.titleMedium,
                           color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(
-                          "با دکمهٔ مداد، اولین گفتگو را شروع کن",
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (!vm.busy)
+                          Text(
+                            when (vm.chatFilter) {
+                              "unread" -> "همهٔ گفتگوها خوانده شده‌اند"
+                              "groups" -> "گروه‌هایت اینجا نمایش داده می‌شوند"
+                              "channels" -> "کانال‌هایت اینجا نمایش داده می‌شوند"
+                              else -> "با دکمهٔ مداد، اولین گفتگو را شروع کن"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
                       }
                     }
                   items(vm.chats, key = { it.optLong("id") }) { c ->
@@ -1055,46 +1282,29 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
           4 -> ProfileScreen(vm, onAdmin, themeMode, onTheme)
         }
       }
-      // Flush at the screen bottom (CCloud pattern): no extra system-bar
-      // inset inside the bar, since the window already fits system bars.
-      Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 10.dp, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-      NavigationBar(
-        containerColor = Color.Transparent,
-        windowInsets = WindowInsets(0, 0, 0, 0),
-        tonalElevation = 0.dp,
+      // The bar leaves with the keyboard instead of riding on top of
+      // it or hiding underneath it; content above already ends at the
+      // keyboard via imePadding, so nothing is covered either way.
+      AnimatedVisibility(
+        visible = !imeVisible,
+        enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+        exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
       ) {
-        val tabs =
-          listOf(
-            "گفتگوها" to R.drawable.ic_chat,
-            "استوری" to R.drawable.ic_camera,
-            "اکسپلور" to R.drawable.ic_explore,
-            "مخاطبان" to R.drawable.ic_people,
-            "حساب" to R.drawable.ic_person,
-          )
-        tabs.forEachIndexed { i, (title, icon) ->
-          NavigationBarItem(
-            selected = tab == i,
-            onClick = { tab = i },
-            icon = { Icon(painterResource(icon), contentDescription = title) },
-            label = { Text(title) },
-            colors =
-              NavigationBarItemDefaults.colors(
-                selectedIconColor = SignalBlue,
-                selectedTextColor = SignalBlue,
-                indicatorColor = SignalBlue.copy(alpha = 0.16f),
-              ),
-          )
-        }
-      }
+        BaamBottomNavigation(tab) { tab = it }
       }
     }
-    if (tab == 0)
+    if (tab == 0 && !imeVisible)
       FloatingActionButton(
         onClick = { create = true },
         containerColor = SignalBlue,
         contentColor = Color.White,
         shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 112.dp),
+        // Same inset + reserved height as the bar itself, so the FAB
+        // always clears it by exactly 12.dp in every nav-bar mode.
+        modifier =
+          Modifier.align(Alignment.BottomEnd)
+            .windowInsetsPadding(bottomSafeInsets())
+            .padding(end = 20.dp, bottom = BottomNavReservedHeight + 12.dp),
       ) {
         Icon(painterResource(R.drawable.ic_edit), contentDescription = "گفتگوی تازه")
       }
@@ -1261,7 +1471,11 @@ fun ContactsScreen(vm: MessengerViewModel) {
     Spacer(Modifier.height(8.dp))
     val contactsState = rememberLazyListState()
     InfiniteScrollEffect(contactsState, vm.contacts.size) { vm.loadContacts(true) }
-    LazyColumn(state = contactsState) {
+    LazyColumn(
+      state = contactsState,
+      modifier = Modifier.fillMaxWidth(),
+      contentPadding = PaddingValues(bottom = 12.dp),
+    ) {
       items(vm.contacts, key = { it.optLong("id") }) { u ->
         Row(
           Modifier.fillMaxWidth()

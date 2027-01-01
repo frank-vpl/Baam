@@ -1713,8 +1713,6 @@ fun MediaTile(
         ImageRequest.Builder(context)
           .data(vm.api.mediaUrl(mediaId))
           .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .diskCachePolicy(CachePolicy.DISABLED)
-          .memoryCachePolicy(CachePolicy.DISABLED)
           .build(),
         contentDescription = media.text("name"),
         contentScale = androidx.compose.ui.layout.ContentScale.Crop,

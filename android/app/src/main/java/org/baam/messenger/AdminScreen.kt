@@ -1273,8 +1273,6 @@ fun AdminReportDetail(
                       ImageRequest.Builder(LocalContext.current)
                         .data(vm.api.mediaUrl(media.optLong("id")))
                         .addHeader("Authorization", "Bearer " + vm.api.store.token)
-                        .diskCachePolicy(CachePolicy.DISABLED)
-                        .memoryCachePolicy(CachePolicy.DISABLED)
                         .build(),
                       contentDescription = media.text("name"),
                       contentScale = ContentScale.Crop,

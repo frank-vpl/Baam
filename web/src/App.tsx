@@ -29,7 +29,7 @@ export default function App(){
   return <Language value={lang}><Connection value={session}><Shell key={accountKey(session)} session={session} connect={connect} onSignedOut={()=>{saveSession(null);setSession(null);}} notice={notice} lang={lang} setLang={setLang} theme={theme} setTheme={setTheme}/>{toast&&<div className="toast glass" role="status" dir="auto"><Info size={19}/><span>{toast}</span><IconButton label="Dismiss" onClick={()=>setToast('')}><X size={17}/></IconButton></div>}</Connection></Language>;
 }
 function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:{session:Session|null;connect:(s:Session)=>void;onSignedOut:()=>void;notice:(s:string)=>void;lang:'fa'|'en';setLang:(s:'fa'|'en')=>void;theme:string;setTheme:(s:string)=>void}){
-  const t=useText(),m=useMessenger(session,notice),[view,setView]=useState('chats'),[mobileChat,setMobileChat]=useState(false),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[info,setInfo]=useState(()=>innerWidth>1370),[chatSearch,setChatSearch]=useState(false),[messageQuery,setMessageQuery]=useState(''),[modal,setModal]=useState(()=>!session&&defaultServer?'auth':''),[reply,setReply]=useState<Message|null>(null),[edit,setEdit]=useState<Message|null>(null),[target,setTarget]=useState<Message|null>(null),[expanded,setExpanded]=useState(''),[storyIndex,setStoryIndex]=useState(-1),[menu,setMenu]=useState(false),[olderBusy,setOlderBusy]=useState(false),[showScrollDown,setShowScrollDown]=useState(false),[awayCount,setAwayCount]=useState(0),[update,setUpdate]=useState<ServiceWorker|null>(null),[installEvent,setInstallEvent]=useState<InstallEvent|null>(null),[installed,setInstalled]=useState(()=>matchMedia('(display-mode: standalone)').matches),[invitations,setInvitations]=useState<{id:number;conversation_id:number;inviter_id:number}[]>([]),[readers,setReaders]=useState<User[]>([]),[deleteScope,setDeleteScope]=useState('self'),[reactionTarget,setReactionTarget]=useState<Message|null>(null),[profileUser,setProfileUser]=useState<User|null>(null);
+  const t=useText(),m=useMessenger(session,notice),[view,setView]=useState('chats'),[mobileChat,setMobileChat]=useState(false),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[info,setInfo]=useState(()=>innerWidth>1370),[chatSearch,setChatSearch]=useState(false),[messageQuery,setMessageQuery]=useState(''),[modal,setModal]=useState(()=>!session&&defaultServer?'auth':''),[reply,setReply]=useState<Message|null>(null),[edit,setEdit]=useState<Message|null>(null),[target,setTarget]=useState<Message|null>(null),[expanded,setExpanded]=useState(''),[storyIndex,setStoryIndex]=useState(-1),[menu,setMenu]=useState(false),[olderBusy,setOlderBusy]=useState(false),[showScrollDown,setShowScrollDown]=useState(false),[awayCount,setAwayCount]=useState(0),[update,setUpdate]=useState<ServiceWorker|null>(null),[installEvent,setInstallEvent]=useState<InstallEvent|null>(null),[installed,setInstalled]=useState(()=>matchMedia('(display-mode: standalone)').matches),[invitations,setInvitations]=useState<{id:number;conversation_id:number;inviter_id:number}[]>([]),[readers,setReaders]=useState<User[]>([]),[deleteScope,setDeleteScope]=useState('self'),[reactionTarget,setReactionTarget]=useState<Message|null>(null),[profileUser,setProfileUser]=useState<User|null>(null),[serverChats,setServerChats]=useState<Chat[]|null>(null),[chatsEnd,setChatsEnd]=useState(false);
   const dataRef=useRef(m.data);dataRef.current=m.data;
   const scroller=useRef<HTMLDivElement>(null),nearBottom=useRef(true),bottom=useRef<HTMLDivElement>(null),previousChat=useRef<number|null>(null),previousMessages=useRef<Record<number,number>>({}),newestSeen=useRef<string>('');
   const chat=m.data.chats.find(c=>c.id===m.selected)??null;
@@ -42,7 +42,21 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
     if(local>0)return local;
     return m.data.reactionAck?.[c.id]===serverReactionSignature(c)?0:(serverReactionCount(c)??0);
   }
-  const list=sortChats(m.data.chats.filter(c=>(c.title+' '+c.slug+' '+(c.last_message?.body??'')).toLowerCase().includes(search.toLowerCase())).filter(c=>filter==='all'||filter==='unread'&&((c.unread_count??0)>0||chatReactionCount(c)>0)||filter==='groups'&&c.kind==='group'||filter==='channels'&&c.kind==='channel'));
+  const localList=sortChats(m.data.chats.filter(c=>(c.title+' '+c.slug+' '+(c.last_message?.body??'')).toLowerCase().includes(search.toLowerCase())).filter(c=>filter==='all'||filter==='unread'&&((c.unread_count??0)>0||chatReactionCount(c)>0)||filter==='groups'&&c.kind==='group'||filter==='channels'&&c.kind==='channel'));
+  const list=session&&(filter!=='all'||search.trim())&&serverChats?sortChats(serverChats.map(sc=>m.data.chats.find(c=>c.id===sc.id)??sc)):localList;
+  // Server-side conversation filter/search with cursor pagination.
+  useEffect(()=>{
+    if(!session||(filter==='all'&&!search.trim())){setServerChats(null);return;}
+    const timeout=setTimeout(()=>{
+      void m.call<Chat[]>(`/conversations?filter=${filter}&q=${encodeURIComponent(search.trim())}&limit=100`).then(xs=>{setServerChats(xs??[]);setChatsEnd((xs??[]).length<100);}).catch(m.error);
+    },250);
+    return ()=>clearTimeout(timeout);
+  },[session,filter,search]);
+  async function loadMoreChats(){
+    if(!session||chatsEnd||!serverChats?.length)return;
+    const before=serverChats[serverChats.length-1].id;
+    try{const xs=await m.call<Chat[]>(`/conversations?filter=${filter}&q=${encodeURIComponent(search.trim())}&limit=100&before=${before}`);setServerChats(prev=>[...(prev??[]),...(xs??[]).filter(x=>!(prev??[]).some(y=>y.id===x.id))]);if((xs??[]).length<100)setChatsEnd(true);}catch(e){m.error(e);}
+  }
   useEffect(()=>{
     setReply(null);setEdit(null);setMessageQuery('');setChatSearch(false);setMenu(false);nearBottom.current=true;setShowScrollDown(false);setAwayCount(0);newestSeen.current='';
   },[chat?.id]);
@@ -99,6 +113,29 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
   async function install(){if(installed){notice(t('بام روی دستگاه شما نصب شده است','Baam is already installed on this device'));return;}if(installEvent){await installEvent.prompt();const choice=await installEvent.userChoice;if(choice.outcome==='accepted')setInstallEvent(null);}else setModal('install');}
   async function logout(){if(!confirm(t('از حساب خارج می‌شوی؟ پیش‌نویس‌ها و پیام‌های در صف این دستگاه پاک می‌شوند.','Sign out? Drafts and queued messages on this device will be cleared.')))return;try{if(session)await m.call('/auth/logout','POST',{});}catch{/* Local sign-out remains possible offline. */}await m.erase();onSignedOut();}
   function select(chatId:number){m.setSelected(chatId);setView('chats');setMobileChat(true);}
+  // Browser/phone back: one in-app step back (modal -> chat -> list ->
+  // previous tab) instead of leaving the site.
+  const navRef=useRef({view,mobileChat,modal,storyIndex,profile:!!profileUser,selected:m.selected});
+  navRef.current={view,mobileChat,modal,storyIndex,profile:!!profileUser,selected:m.selected};
+  const navDepth=useRef(0);
+  useEffect(()=>{
+    const onPop=()=>{
+      const n=navRef.current;
+      if(n.profile){setProfileUser(null);return;}
+      if(n.storyIndex>=0){setStoryIndex(-1);return;}
+      if(n.modal){setModal('');return;}
+      if(n.mobileChat){setMobileChat(false);return;}
+      if(n.view!=='chats'){setView('chats');return;}
+    };
+    window.addEventListener('popstate',onPop);
+    return ()=>window.removeEventListener('popstate',onPop);
+  },[]);
+  const firstNav=useRef(true);
+  useEffect(()=>{
+    if(firstNav.current){firstNav.current=false;history.replaceState({baam:0},'',location.href);return;}
+    navDepth.current++;
+    history.pushState({baam:navDepth.current},'',location.href);
+  },[view,mobileChat,modal,storyIndex,profileUser]);
   // Deep links: https://web.baamapp.org/@username opens that profile;
   // a group/channel slug opens the conversation (joining public ones).
   const deepLinkDone=useRef('');
@@ -198,7 +235,7 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
       {view==='chats'?<><aside className="chat-list-panel"><div className="chat-list-heading"><div><h1>{t('گفتگوها','Messages')}<span>{m.data.chats.length}</span></h1></div><IconButton label={t('گفتگوی جدید','New conversation')} className="new-chat-button" onClick={()=>setModal('new')}><Pencil size={20}/></IconButton></div><div className="list-search search-box"><Search size={19}/><input aria-label={t('جستجوی گفتگوها','Search conversations')} placeholder={t('جستجو در بام…','Search Baam…')} value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<IconButton label="Clear search" onClick={()=>setSearch('')}><X size={16}/></IconButton>}</div>
         <div className="stories-strip"><button className="story-item add-story" onClick={()=>setModal('story')}><span className="story-ring"><Avatar name={m.data.user.name} id={1} avatar={m.data.user.avatar_id} size={47}/><b><Plus size={14}/></b></span><span>{t('لحظهٔ تو','Your story')}</span></button>{storyList.filter((s,i,xs)=>xs.findIndex(x=>x.user_id===s.user_id)===i).map(story=><button className="story-item" key={story.id} onClick={()=>setStoryIndex(storyList.findIndex(s=>s.id===story.id))}><span className="story-ring"><Avatar name={story.author.name} id={story.user_id} avatar={story.author.avatar_id} size={47}/></span><span>{story.author.name.split(' ')[0]}</span></button>)}</div>
         <div className="chat-filters" role="group" aria-label={t('فیلتر گفتگوها','Filter conversations')}>{[['all',t('همه','All')],['unread',t('خوانده‌نشده','Unread')],['groups',t('گروه‌ها','Groups')],['channels',t('کانال‌ها','Channels')]].map(([key,label])=><button key={key} className={filter===key?'active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
-        <div className="conversation-list">{list.map((c,index)=><div key={c.id}>{(index===0||!!list[index-1].pinned!==!!c.pinned)&&<div className="list-section-label">{c.pinned?<><Pin size={12}/>{t('سنجاق‌شده‌ها','PINNED')}</>:t('همهٔ گفتگوها','ALL CONVERSATIONS')}</div>}<button className={`chat-row ${m.selected===c.id?'selected':''}`} onClick={()=>select(c.id)} aria-current={m.selected===c.id?'true':undefined}><Avatar name={c.title} id={c.tone??c.id} avatar={c.avatar_id} online={c.peer_online} size={50}/><div className="chat-row-content"><div className="chat-row-title"><strong>{c.title}</strong>{c.kind==='group'&&<Users size={14}/>} {c.kind==='channel'&&<Compass size={14}/>} {c.badge&&<Badge color={c.badge}/>}<time>{c.last_message?time(c.last_message.created_at,lang):''}</time></div>{(()=>{const reaction=chatReaction(c);const reactionText=reaction.total>0&&!m.data.drafts[c.id]?(reaction.name?t(`${reaction.emoji?reaction.emoji+' ':''}${reaction.name} به پیامت واکنش نشان داد`,`${reaction.emoji?reaction.emoji+' ':''}${reaction.name} reacted to your message`):reaction.total>1?t(`${reaction.emoji?reaction.emoji+' ':''}${reaction.total} واکنش جدید به پیام‌هایت`,`${reaction.emoji?reaction.emoji+' ':''}${reaction.total} new reactions to your messages`):t(`${reaction.emoji?reaction.emoji+' ':''}به پیامت واکنش نشان داده شد`,`${reaction.emoji?reaction.emoji+' ':''}Someone reacted to your message`)):null;
+        <div className="conversation-list" onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<240)void loadMoreChats();}}>{list.map((c,index)=><div key={c.id}>{(index===0||!!list[index-1].pinned!==!!c.pinned)&&<div className="list-section-label">{c.pinned?<><Pin size={12}/>{t('سنجاق‌شده‌ها','PINNED')}</>:t('همهٔ گفتگوها','ALL CONVERSATIONS')}</div>}<button className={`chat-row ${m.selected===c.id?'selected':''}`} onClick={()=>select(c.id)} aria-current={m.selected===c.id?'true':undefined}><Avatar name={c.title} id={c.tone??c.id} avatar={c.avatar_id} online={c.peer_online} size={50}/><div className="chat-row-content"><div className="chat-row-title"><strong>{c.title}</strong>{c.kind==='group'&&<Users size={14}/>} {c.kind==='channel'&&<Compass size={14}/>} {c.badge&&<Badge color={c.badge}/>}<time>{c.last_message?time(c.last_message.created_at,lang):''}</time></div>{(()=>{const reaction=chatReaction(c);const reactionText=reaction.total>0&&!m.data.drafts[c.id]?(reaction.name?t(`${reaction.emoji?reaction.emoji+' ':''}${reaction.name} به پیامت واکنش نشان داد`,`${reaction.emoji?reaction.emoji+' ':''}${reaction.name} reacted to your message`):reaction.total>1?t(`${reaction.emoji?reaction.emoji+' ':''}${reaction.total} واکنش جدید به پیام‌هایت`,`${reaction.emoji?reaction.emoji+' ':''}${reaction.total} new reactions to your messages`):t(`${reaction.emoji?reaction.emoji+' ':''}به پیامت واکنش نشان داده شد`,`${reaction.emoji?reaction.emoji+' ':''}Someone reacted to your message`)):null;
           return <div className={`chat-row-preview ${m.data.drafts[c.id]?'has-draft':''} ${reactionText?'has-reaction':''}`}><p dir="auto">{reactionText??preview(c)}</p>{reaction.total>0&&<b className="reaction-badge" aria-label={t(`${reaction.total} واکنش خوانده‌نشده`,`${reaction.total} unread reactions`)}><AtSign size={11}/>{reaction.total>99?'99+':reaction.total}</b>}{(c.unread_count??0)>0?<b className="unread-badge">{c.unread_count}</b>:c.pinned?<Pin size={13} className="pin-indicator"/>:c.last_message?.sender_id===m.data.user.id?<Check size={15}/>:null}</div>;})()}</div></button></div>)}{!list.length&&m.synced&&<Empty icon={<Search size={26}/>} heading={t('گفتگویی پیدا نشد','No conversations found')}>{t('با یک سلام شروع کن.','Start with hello.')}</Empty>}</div>
         <div className="list-footer"><img src="/brand/baam-mark-primary.svg" alt=""/><span>{t('اینجا، فاصله‌ها کمترند.','Good conversations live here.')}</span><Heart size={13}/></div>
       </aside>

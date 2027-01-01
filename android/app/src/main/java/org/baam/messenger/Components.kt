@@ -421,8 +421,6 @@ fun ImageViewerDialog(
         ImageRequest.Builder(context)
           .data(vm.api.mediaUrl(media.optLong("id")))
           .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .diskCachePolicy(CachePolicy.DISABLED)
-          .memoryCachePolicy(CachePolicy.DISABLED)
           .build(),
         contentDescription = media.text("name").ifBlank { "عکس" },
         contentScale = ContentScale.Fit,

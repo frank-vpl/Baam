@@ -2008,3 +2008,20 @@ func TestAdminUserSearchByNameUsernameEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationFiltersServerSide(t *testing.T) {
+	h := setup(t)
+	group := mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "group", "title": "FilterGroup", "visibility": "private", "slug": "filter_group"}, 201))
+	channel := mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "channel", "title": "FilterChannel", "visibility": "private", "slug": "filter_channel"}, 201))
+	groups := h.call(h.one, "GET", "/conversations?filter=groups", nil, 200)
+	if !bytes.Contains(groups, []byte("filter_group")) || bytes.Contains(groups, []byte("filter_channel")) {
+		t.Fatalf("groups filter wrong: %s", groups)
+	}
+	channels := h.call(h.one, "GET", "/conversations?filter=channels&q=filterchan", nil, 200)
+	if !bytes.Contains(channels, []byte("filter_channel")) || bytes.Contains(channels, []byte("filter_group")) {
+		t.Fatalf("channels filter wrong: %s", channels)
+	}
+	_ = group
+	_ = channel
+	h.call(h.one, "GET", "/conversations?filter=bogus", nil, 400)
+}

@@ -560,6 +560,23 @@ func (a *App) conversations(w http.ResponseWriter, r *http.Request, u User) {
 		Where("(conversations.kind <> ? OR conversations.last_message_id > 0 OR members.pinned_at IS NOT NULL)", "direct").
 		Order("members.pinned_at IS NULL ASC, members.pinned_at DESC, conversations.last_message_id DESC, conversations.id DESC").
 		Limit(limit(r))
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter"))) {
+	case "", "all":
+	case "groups", "group":
+		q = q.Where("conversations.kind = ?", "group")
+	case "channels", "channel":
+		q = q.Where("conversations.kind = ?", "channel")
+	case "direct", "directs":
+		q = q.Where("conversations.kind = ?", "direct")
+	case "unread":
+		q = q.Where(`EXISTS (SELECT 1 FROM messages WHERE messages.conversation_id = conversations.id AND messages.sender_id <> ? AND messages.deleted = ? AND messages.id > CASE WHEN members.read_id > members.cleared_up_to THEN members.read_id ELSE members.cleared_up_to END AND messages.id NOT IN (SELECT message_id FROM hiddens WHERE user_id = ?))`, u.ID, false, u.ID)
+	default:
+		fail(400, "invalid filter")
+	}
+	if search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); search != "" {
+		like := "%" + search + "%"
+		q = q.Where("LOWER(conversations.title) LIKE ? OR LOWER(COALESCE(conversations.slug,'')) LIKE ?", like, like)
+	}
 	if v := cursor(r, "before"); v > 0 {
 		var cur Conversation
 		if a.DB.Joins("JOIN members ON members.conversation_id = conversations.id AND members.user_id = ?", u.ID).

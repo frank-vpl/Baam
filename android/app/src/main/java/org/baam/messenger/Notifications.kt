@@ -14,7 +14,24 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class BaamApplication : Application() {
+class BaamApplication : Application(), coil.SingletonImageLoader.Factory {
+  override fun newImageLoader(context: Context): coil.ImageLoader {
+    // Image cache: capped disk cache; entries older than 7 days are
+    // pruned on startup, and the in-app clear-cache button (which wipes
+    // cacheDir) clears it too.
+    val dir = java.io.File(context.cacheDir, "image_cache")
+    val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+    dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+    return coil.ImageLoader.Builder(context)
+      .diskCache {
+        coil.disk.DiskCache.Builder().directory(dir).maxSizeBytes(256L * 1024 * 1024).build()
+      }
+      .memoryCache {
+        coil.memory.MemoryCache.Builder(context).maxSizePercent(0.25).build()
+      }
+      .build()
+  }
+
   override fun onCreate() {
     super.onCreate()
     if (Build.VERSION.SDK_INT >= 26) {

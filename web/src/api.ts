@@ -9,7 +9,7 @@ export function normalizeServer(input:string) {
 export async function request<T>(session:Pick<Session,'server'|'token'>,path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T> {
   const response=await fetch(`${session.server}/v1${path}`,{
     method,headers:{...(session.token?{Authorization:`Bearer ${session.token}`}:{ }),...(body!==undefined?{'Content-Type':'application/json'}:{})},
-    ...(body!==undefined?{body:JSON.stringify(body)}:{}),signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
+    ...(body!==undefined?{body:JSON.stringify(body)}:{}),signal,cache:'force-cache',credentials:'omit',referrerPolicy:'no-referrer',
   });
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new ApiError(response.status,data.error || `Request failed (${response.status})`,typeof data.code==='string'?data.code:typeof data.error_code==='string'?data.error_code:undefined,data.banned===true||undefined);
@@ -60,7 +60,7 @@ export function mediaBlob(session:Session,id:number,signal?:AbortSignal) {
   const key=`${session.server}:${id}`;
   let cached=mediaCache.get(key);
   if(!cached){
-    cached=(async()=>{const response=await fetch(`${session.server}/v1/media/${id}?inline=1`,{headers:{Authorization:`Bearer ${session.token}`},cache:'no-store',credentials:'omit'});
+    cached=(async()=>{const response=await fetch(`${session.server}/v1/media/${id}?inline=1`,{headers:{Authorization:`Bearer ${session.token}`},cache:'force-cache',credentials:'omit'});
       if(!response.ok)throw new ApiError(response.status,'Media unavailable');
       return response.blob();})();
     mediaCache.set(key,cached);
@@ -81,3 +81,5 @@ export function saveSession(session:Session|null) {
   localStorage.removeItem('baam-session');sessionStorage.removeItem('baam-session');
   if(session)(session.remember?localStorage:sessionStorage).setItem('baam-session',JSON.stringify(session));
 }
+
+export async function clearMediaCache(){mediaCache.clear();try{const keys=await caches.keys();await Promise.all(keys.filter(k=>k.includes('media')||k.includes('baam')).map(k=>caches.delete(k)));}catch{/* Cache Storage unavailable */}}

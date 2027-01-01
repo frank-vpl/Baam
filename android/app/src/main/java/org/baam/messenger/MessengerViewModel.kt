@@ -22,6 +22,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   // login screen never flashes before we know whether the user is signed in.
   var booting by mutableStateOf(api.store.token.isNotEmpty())
   var chats by mutableStateOf<List<JSONObject>>(emptyList())
+  // Server-side home-list filter (GET /conversations?filter=...):
+  // "all" | "unread" | "groups" | "channels". [chats] always holds the
+  // current filter's pages; switching refetches from the server instead
+  // of filtering locally, so pagination covers the whole account.
+  var chatFilter by mutableStateOf("all")
+    private set
   private var selectedValue by mutableStateOf<JSONObject?>(null)
   var selected: JSONObject?
     get() = selectedValue
@@ -438,6 +444,13 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   /** Zero a chat's unread badge locally, immediately (realtime read state). */
   fun clearUnread(cid: Long) {
     if (cid <= 0) return
+    if (chatFilter == "unread") {
+      // A read chat no longer belongs in the unread filter: drop the row
+      // now instead of waiting for the sync. If the read never reached
+      // the server, the next refreshLists() brings it back.
+      chats = chats.filterNot { it.optLong("id") == cid }
+      return
+    }
     chats =
       chats.map { c ->
         if (c.optLong("id") != cid || c.optInt("unread_count") == 0) c
@@ -445,11 +458,34 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       }
   }
 
+  /**
+   * Switch the home-list filter and refetch its first page from the
+   * server. Tapping the active filter just refreshes it.
+   */
+  fun setChatFilter(filter: String) {
+    if (filter !in setOf("all", "unread", "groups", "channels")) return
+    if (filter == chatFilter) {
+      launch { refreshLists() }
+      return
+    }
+    chatFilter = filter
+    // Drop the previous filter's rows and cursor so pagination never
+    // mixes filters; a fetch still in flight for the old filter is
+    // discarded by the filter check in refreshLists/loadMoreChats.
+    chats = emptyList()
+    chatsCursor = 0L
+    pageEnded.remove("chats:$filter")
+    launch { refreshLists() }
+  }
+
   suspend fun refreshLists() {
-    val page = api.list("/conversations")
+    val filter = chatFilter
+    val page = api.list("/conversations?filter=$filter&limit=30")
+    // Filter switched mid-flight: the newer fetch owns the list/cursor.
+    if (filter != chatFilter) return
     chatsCursor = page.lastOrNull()?.optLong("id") ?: 0L
-    pageEnded.remove("chats")
-    if (page.size < 30) pageEnded.add("chats")
+    pageEnded.remove("chats:$filter")
+    if (page.size < 30) pageEnded.add("chats:$filter")
     page.forEach { noteServerReactions(it) }
     chats = sortChats(filterHidden(page))
     invitations = api.list("/invitations")
@@ -512,17 +548,22 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun loadMoreChats() {
-    if (!pageGate("chats", true)) return
+    val filter = chatFilter
+    val key = "chats:$filter"
+    if (!pageGate(key, true)) return
     launch {
       try {
         val before = chatsCursor.takeIf { it > 0 } ?: return@launch
-        val next = api.list("/conversations?before=$before")
+        val next = api.list("/conversations?filter=$filter&limit=30&before=$before")
+        // Filter switched mid-flight: discard the old filter's page so
+        // it cannot merge into (or move the cursor of) the new list.
+        if (filter != chatFilter) return@launch
         if (next.isNotEmpty()) chatsCursor = next.last().optLong("id")
         next.forEach { noteServerReactions(it) }
         chats = sortChats(filterHidden(chats + next))
-        pageDone("chats", next.size)
+        pageDone(key, next.size)
       } finally {
-        pageLoading.remove("chats")
+        pageLoading.remove(key)
       }
     }
   }
@@ -539,6 +580,8 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     selected = null
     messages = emptyList()
     chats = emptyList()
+    chatFilter = "all"
+    chatsCursor = 0L
     pendingFiles = emptyList()
     connected = false
   }

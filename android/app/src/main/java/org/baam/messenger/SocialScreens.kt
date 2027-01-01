@@ -329,8 +329,6 @@ fun StoryViewer(
             coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
               .data(vm.api.mediaUrl(media.optLong("id")))
               .addHeader("Authorization", "Bearer " + vm.api.store.token)
-              .diskCachePolicy(coil.request.CachePolicy.DISABLED)
-              .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
               .build(),
             contentDescription = story.text("caption"),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,

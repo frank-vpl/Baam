@@ -457,13 +457,19 @@ func (a *App) download(w http.ResponseWriter, r *http.Request, u User) {
 	if m.Removed {
 		fail(410, "file expired")
 	}
+	etag := fmt.Sprintf("\"baam-media-%d-%d-%d\"", m.ID, m.Size, m.CreatedAt.Unix())
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	if match := r.Header.Get("If-None-Match"); match == etag || match == "*" {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	reader, err := a.openEncrypted(m)
 	if err != nil {
 		fail(410, "file unavailable")
 	}
 	defer reader.Close()
 	w.Header().Set("Content-Type", m.MIME)
-	w.Header().Set("Cache-Control", "private, no-store")
 	disposition := "attachment"
 	if r.URL.Query().Get("inline") == "1" && (strings.HasPrefix(m.MIME, "image/") || strings.HasPrefix(m.MIME, "video/") || strings.HasPrefix(m.MIME, "audio/")) {
 		disposition = "inline"
