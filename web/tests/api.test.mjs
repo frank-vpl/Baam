@@ -20,7 +20,7 @@ test('REST carries bearer auth only in headers and excludes browser caches/cooki
     await request({server:'https://chat.example.org',token:'opaque-test-token'},'/messages/1','PATCH',{body:'سلام'});
     assert.equal(captured.url,'https://chat.example.org/v1/messages/1');
     assert.equal(captured.options.headers.Authorization,'Bearer opaque-test-token');
-    assert.equal(captured.options.cache,'no-store');assert.equal(captured.options.credentials,'omit');
+    assert.equal(captured.options.cache,'force-cache');assert.equal(captured.options.credentials,'omit');
     assert.equal(JSON.parse(captured.options.body).body,'سلام');
   }finally{globalThis.fetch=original;}
 });

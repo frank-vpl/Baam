@@ -290,3 +290,5 @@ body{font-size:16px}.message-text{font-size:16px;line-height:1.9}.chat-row-title
 @media(prefers-reduced-motion:reduce){
   .nav-rail{transition:none}
 }
+
+.avatar-options{display:flex;gap:8px;flex-wrap:wrap;padding:10px;border-radius:16px;margin:8px 0}.avatar-options button{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:var(--surface-2,rgba(127,127,127,.12))}.avatar-options button.danger{color:#e5484d}
