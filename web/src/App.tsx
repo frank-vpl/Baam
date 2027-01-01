@@ -188,6 +188,9 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
     const match=location.pathname.match(/^\/@([a-z][a-z0-9_]{2,31})\/?$/i);
     if(!match||deepLinkDone.current===match[1])return;
     deepLinkDone.current=match[1];
+    // Clean the address bar right away: reloading must return to the
+    // normal app, not reopen this profile/conversation.
+    history.replaceState(history.state,'','/'+location.search+location.hash);
     const slug=match[1].toLowerCase();
     void (async()=>{
       try{const user=await m.call<User>(`/users/lookup?identity=${encodeURIComponent(slug)}`);if(user?.id){setProfileUser(user);return;}}catch{/* not a user */}
