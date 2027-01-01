@@ -54,6 +54,8 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var liked by mutableStateOf(api.store.liked)
   var highlightId by mutableLongStateOf(0L)
   var jumpTarget by mutableLongStateOf(0L)
+  var downloads by mutableStateOf<Map<Long, Float>>(emptyMap())
+  private val downloadJobs = mutableMapOf<Long, Job>()
   private var socket: WebSocket? = null
   private var retry: Job? = null
   private var reconnectDelay = 1000L
@@ -221,6 +223,39 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       hasOlder = olderPage.size >= 100
       jumpTarget = messageId
     }
+  }
+
+  /** Telegram-style download: live progress, cancellable, partial file removed. */
+  fun startDownload(media: JSONObject, destination: Uri) {
+    val id = media.optLong("id")
+    if (id <= 0 || downloadJobs.containsKey(id)) return
+    downloads = downloads + (id to 0f)
+    val job =
+      viewModelScope.launch {
+        try {
+          api.download(media, destination) { p -> downloads = downloads + (id to p) }
+          error = "دانلود کامل شد ✓"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          runCatching {
+            android.provider.DocumentsContract.deleteDocument(
+              api.context.contentResolver,
+              destination,
+            )
+          }
+          error = "دانلود لغو شد"
+          throw e
+        } catch (e: Throwable) {
+          error = e.message ?: "دانلود ناموفق بود"
+        } finally {
+          downloads = downloads - id
+          downloadJobs.remove(id)
+        }
+      }
+    downloadJobs[id] = job
+  }
+
+  fun cancelDownload(mediaId: Long) {
+    downloadJobs[mediaId]?.cancel()
   }
 
   fun addAttachments(uris: List<Uri>, forcedKind: String? = null) = launch {
