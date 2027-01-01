@@ -73,9 +73,20 @@ import org.json.JSONObject
 fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   val context = LocalContext.current
   val list = rememberLazyListState()
-  // reverseLayout puts the newest message at index 0; reset on chat
-  // change so switching chats never lands in old messages.
-  LaunchedEffect(vm.selected?.optLong("id")) { list.scrollToItem(0) }
+  // Telegram-style opening: land on the first unread message (just
+  // after the last read one) when the chat has unread messages,
+  // otherwise at the newest message (reverseLayout index 0).
+  var openingUnread by remember(vm.selected?.optLong("id")) {
+    mutableLongStateOf(
+      if ((vm.selected?.optLong("read_id") ?: 0L) > 0L)
+        vm.selected?.optLong("unread_count") ?: 0L
+      else 0L
+    )
+  }
+  var positioned by remember(vm.selected?.optLong("id")) { mutableStateOf(openingUnread == 0L) }
+  LaunchedEffect(vm.selected?.optLong("id")) {
+    if (openingUnread == 0L) list.scrollToItem(0)
+  }
   var draft by remember(vm.selected?.optLong("id")) { mutableStateOf(TextFieldValue("")) }
   var chosen by remember { mutableStateOf<JSONObject?>(null) }
   var reactionViewersFor by remember { mutableStateOf<JSONObject?>(null) }
@@ -268,10 +279,27 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
     LaunchedEffect(scrolledUp, visibleMessages.firstOrNull()?.optLong("id")) {
       if (!scrolledUp) newestSeenId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
     }
+    LaunchedEffect(visibleMessages.size) {
+      if (!positioned && visibleMessages.isNotEmpty()) {
+        val readId = vm.selected?.optLong("read_id") ?: 0L
+        // Reversed list: the first unread chronologically is the
+        // highest index whose id is past the read cursor.
+        val index = visibleMessages.indexOfLast { it.optLong("id") > readId }
+        if (index >= 0) {
+          list.scrollToItem(index)
+          positioned = true
+        } else if (visibleMessages.last().optLong("id") > readId) {
+          vm.older()
+        } else {
+          positioned = true
+        }
+      }
+    }
+    LaunchedEffect(scrolledUp) { if (!scrolledUp && positioned) openingUnread = 0L }
     val newBelow =
-      if (scrolledUp && newestSeenId > 0)
+      (if (scrolledUp && newestSeenId > 0)
         visibleMessages.count { it.optLong("id") > newestSeenId && it.optLong("sender_id") != vm.userId }
-      else 0
+      else 0) + openingUnread.toInt()
     val chatScope = rememberCoroutineScope()
     Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
@@ -336,10 +364,14 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
           )
         }
       }
-    if (scrolledUp)
+    if (scrolledUp || openingUnread > 0)
       Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp)) {
         FloatingActionButton(
-          onClick = { chatScope.launch { list.animateScrollToItem(0) } },
+          onClick = {
+            openingUnread = 0L
+            positioned = true
+            chatScope.launch { list.animateScrollToItem(0) }
+          },
           containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
           contentColor = SignalBlue,
           shape = CircleShape,
