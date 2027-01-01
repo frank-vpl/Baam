@@ -47,7 +47,8 @@ import coil.request.ImageRequest
 import org.json.JSONObject
 
 /** Signal blue. */
-val SignalBlue = Color(0xFF2C6BED)
+val SignalBlue = Color(0xFF0A84FF)
+val IosGreen = Color(0xFF30D158)
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,14 +82,14 @@ fun BaamTheme(themeMode: String = "system", content: @Composable () -> Unit) {
       displayLarge = base.displayLarge.copy(fontFamily = family),
       displayMedium = base.displayMedium.copy(fontFamily = family),
       displaySmall = base.displaySmall.copy(fontFamily = family),
-      headlineLarge = base.headlineLarge.copy(fontFamily = family),
-      headlineMedium = base.headlineMedium.copy(fontFamily = family),
-      headlineSmall = base.headlineSmall.copy(fontFamily = family),
-      titleLarge = base.titleLarge.copy(fontFamily = family, fontWeight = FontWeight.SemiBold),
-      titleMedium = base.titleMedium.copy(fontFamily = family, fontWeight = FontWeight.SemiBold),
+      headlineLarge = base.headlineLarge.copy(fontFamily = family, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+      headlineMedium = base.headlineMedium.copy(fontFamily = family, fontSize = 28.sp, fontWeight = FontWeight.Bold),
+      headlineSmall = base.headlineSmall.copy(fontFamily = family, fontSize = 22.sp, fontWeight = FontWeight.Bold),
+      titleLarge = base.titleLarge.copy(fontFamily = family, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+      titleMedium = base.titleMedium.copy(fontFamily = family, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
       titleSmall = base.titleSmall.copy(fontFamily = family, fontWeight = FontWeight.SemiBold),
-      bodyLarge = base.bodyLarge.copy(fontFamily = family),
-      bodyMedium = base.bodyMedium.copy(fontFamily = family),
+      bodyLarge = base.bodyLarge.copy(fontFamily = family, fontSize = 17.sp, lineHeight = 24.sp),
+      bodyMedium = base.bodyMedium.copy(fontFamily = family, fontSize = 15.sp, lineHeight = 21.sp),
       bodySmall = base.bodySmall.copy(fontFamily = family),
       labelLarge = base.labelLarge.copy(fontFamily = family),
       labelMedium = base.labelMedium.copy(fontFamily = family),
@@ -97,22 +98,22 @@ fun BaamTheme(themeMode: String = "system", content: @Composable () -> Unit) {
   val colors =
     if (dark)
       darkColorScheme(
-        primary = Color(0xFF7FA8F5),
-        onPrimary = Color(0xFF0B1B3A),
+        primary = Color(0xFF0A84FF),
+        onPrimary = Color.White,
         primaryContainer = SignalBlue,
         onPrimaryContainer = Color.White,
-        secondaryContainer = Color(0xFF2B2B2B),
-        onSecondaryContainer = Color(0xFFF2F2F2),
-        surface = Color(0xFF1B1B1B),
-        surfaceVariant = Color(0xFF2B2B2B),
-        surfaceContainerHigh = Color(0xFF242424),
-        background = Color(0xFF121212),
-        onSurface = Color(0xFFF2F2F2),
-        onSurfaceVariant = Color(0xFFB8B8B8),
-        outline = Color(0xFF4A4A4A),
-        outlineVariant = Color(0xFF333333),
-        error = Color(0xFFF2B8B5),
-        onError = Color(0xFF601410),
+        secondaryContainer = Color(0xFF2C2C2E),
+        onSecondaryContainer = Color.White,
+        surface = Color(0xFF1C1C1E),
+        surfaceVariant = Color(0xFF2C2C2E),
+        surfaceContainerHigh = Color(0xFF2C2C2E),
+        background = Color.Black,
+        onSurface = Color.White,
+        onSurfaceVariant = Color(0xFF98989F),
+        outline = Color(0xFF48484A),
+        outlineVariant = Color(0xFF38383A),
+        error = Color(0xFFFF453A),
+        onError = Color.White,
       )
     else
       lightColorScheme(
@@ -120,21 +121,21 @@ fun BaamTheme(themeMode: String = "system", content: @Composable () -> Unit) {
         onPrimary = Color.White,
         primaryContainer = SignalBlue,
         onPrimaryContainer = Color.White,
-        secondaryContainer = Color(0xFFE9E9E9),
-        onSecondaryContainer = Color(0xFF1B1B1B),
+        secondaryContainer = Color(0xFFE9E9EB),
+        onSecondaryContainer = Color.Black,
         surface = Color.White,
-        surfaceVariant = Color(0xFFF0F0F0),
-        surfaceContainerHigh = Color(0xFFF6F6F6),
-        background = Color.White,
-        onSurface = Color(0xFF1B1B1B),
-        onSurfaceVariant = Color(0xFF6B6B6B),
-        outline = Color(0xFFC9C9C9),
-        outlineVariant = Color(0xFFE4E4E4),
-        error = Color(0xFFB3261E),
+        surfaceVariant = Color(0xFFE9E9EB),
+        surfaceContainerHigh = Color.White,
+        background = Color(0xFFF2F2F7),
+        onSurface = Color.Black,
+        onSurfaceVariant = Color(0xFF8A8A8E),
+        outline = Color(0xFFC6C6C8),
+        outlineVariant = Color(0xFFD1D1D6),
+        error = Color(0xFFFF3B30),
         onError = Color.White,
       )
   CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = colors, typography = typography, shapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(36.dp)), content = content)
   }
 }
 
@@ -403,12 +404,12 @@ fun Header(
 ) {
   val online = subtitle == "متصل" || subtitle.startsWith("در حال نوشتن")
   Surface(
-    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-    shadowElevation = 3.dp,
-    tonalElevation = 2.dp,
+    color = MaterialTheme.colorScheme.background.copy(alpha = 0.86f),
+    shadowElevation = 0.dp,
+    tonalElevation = 0.dp,
   ) {
     Row(
-      Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+      Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -435,7 +436,7 @@ fun Header(
       ) {
         Text(
           title,
-          style = MaterialTheme.typography.titleLarge,
+          style = if (onBack == null && avatarName != null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -583,12 +584,13 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
         .firstOrNull { it.isNotBlank() } ?: ""
     )
   val unread = maxOf(chat.optInt("unread_count"), chat.optInt("unread"))
-  Column {
+  Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+   Column {
     Row(
-      Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 16.dp, vertical = 10.dp),
+      Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Avatar(vm, title, chat.optLong("avatar_id"), 56)
+      Avatar(vm, title, chat.optLong("avatar_id"), 60)
       Spacer(Modifier.width(14.dp))
       Column(Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -645,10 +647,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onLongClick: (() -> Unit)
         else Spacer(Modifier.height(18.dp))
       }
     }
-    HorizontalDivider(
-      Modifier.padding(start = 86.dp, end = 16.dp),
-      color = MaterialTheme.colorScheme.outlineVariant,
-    )
+   }
   }
 }
 
@@ -688,7 +687,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors =
                   TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -877,10 +876,11 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
       }
       // Flush at the screen bottom (CCloud pattern): no extra system-bar
       // inset inside the bar, since the window already fits system bars.
+      Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), shadowElevation = 10.dp, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
       NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = Color.Transparent,
         windowInsets = WindowInsets(0, 0, 0, 0),
-        tonalElevation = 3.dp,
+        tonalElevation = 0.dp,
       ) {
         val tabs =
           listOf(
@@ -900,10 +900,11 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
               NavigationBarItemDefaults.colors(
                 selectedIconColor = SignalBlue,
                 selectedTextColor = SignalBlue,
-                indicatorColor = SignalBlue.copy(alpha = 0.14f),
+                indicatorColor = SignalBlue.copy(alpha = 0.16f),
               ),
           )
         }
+      }
       }
     }
     if (tab == 0)
@@ -912,7 +913,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
         containerColor = SignalBlue,
         contentColor = Color.White,
         shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 92.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 112.dp),
       ) {
         Icon(painterResource(R.drawable.ic_edit), contentDescription = "گفتگوی تازه")
       }
