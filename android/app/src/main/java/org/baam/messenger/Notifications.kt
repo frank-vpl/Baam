@@ -26,7 +26,20 @@ class BaamApplication : Application() {
   }
 }
 
+fun notificationsEnabled(context: Context): Boolean =
+  context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("notifications_enabled", true)
+
+fun setNotificationsEnabled(context: Context, enabled: Boolean) {
+  context
+    .getSharedPreferences("ui", Context.MODE_PRIVATE)
+    .edit()
+    .putBoolean("notifications_enabled", enabled)
+    .apply()
+  if (!enabled) NotificationManagerCompat.from(context).cancelAll()
+}
+
 fun postNotification(context: Context, id: Long) {
+  if (!notificationsEnabled(context)) return
   if (
     Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
