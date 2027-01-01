@@ -177,7 +177,10 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
     if (vm.pins.isNotEmpty())
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().clickable { showPins = true },
+        modifier =
+          Modifier.fillMaxWidth().clickable {
+            vm.pins.firstOrNull()?.let { vm.jumpTo(it.optLong("id")) }
+          },
       ) {
         Row(
           Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -198,7 +201,9 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             modifier = Modifier.weight(1f),
           )
           if (vm.pins.size > 1)
-            Text("+${vm.pins.size - 1}", style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { showPins = true }) {
+              Text("همه (${vm.pins.size})", style = MaterialTheme.typography.labelMedium)
+            }
         }
       }
     val visibleMessages =
@@ -1262,19 +1267,80 @@ fun InlinePlayer(vm: MessengerViewModel, media: JSONObject) {
         }
     }
   DisposableEffect(player) { onDispose { player.release() } }
-  AndroidView(
-    factory = {
-      PlayerView(it).apply {
-        this.player = player
-        useController = true
+  var fullscreen by remember(mediaId) { mutableStateOf(false) }
+  val isVideo = media.text("kind") == "video"
+  if (fullscreen && isVideo) {
+    androidx.compose.ui.window.Dialog(
+      onDismissRequest = { fullscreen = false },
+      properties =
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+      Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+          factory = {
+            PlayerView(it).apply {
+              this.player = player
+              useController = true
+              setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            }
+          },
+          update = { it.player = player },
+          modifier = Modifier.fillMaxSize(),
+        )
+        FilledIconButton(
+          onClick = { fullscreen = false },
+          colors =
+            IconButtonDefaults.filledIconButtonColors(
+              containerColor = Color.Black.copy(alpha = 0.55f),
+              contentColor = Color.White,
+            ),
+          modifier = Modifier.align(Alignment.TopStart).padding(14.dp).size(44.dp),
+        ) {
+          Icon(painterResource(R.drawable.ic_close), contentDescription = "خروج از تمام‌صفحه")
+        }
+        Text(
+          media.text("name").ifBlank { "ویدیو" },
+          color = Color.White,
+          style = MaterialTheme.typography.titleMedium,
+          maxLines = 1,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp, start = 70.dp, end = 70.dp),
+        )
       }
-    },
-    update = { it.player = player },
-    modifier =
-      Modifier.fillMaxWidth()
-        .height(if (media.text("kind") == "video") 220.dp else 90.dp)
-        .clip(RoundedCornerShape(14.dp)),
-  )
+    }
+  } else {
+    Box {
+      AndroidView(
+        factory = {
+          PlayerView(it).apply {
+            this.player = player
+            useController = true
+            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+          }
+        },
+        update = { it.player = player },
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(if (isVideo) 220.dp else 90.dp)
+            .clip(RoundedCornerShape(14.dp)),
+      )
+      if (isVideo)
+        FilledIconButton(
+          onClick = { fullscreen = true },
+          colors =
+            IconButtonDefaults.filledIconButtonColors(
+              containerColor = Color.Black.copy(alpha = 0.55f),
+              contentColor = Color.White,
+            ),
+          modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(38.dp),
+        ) {
+          Icon(
+            painterResource(R.drawable.ic_explore),
+            contentDescription = "تمام‌صفحه",
+            modifier = Modifier.size(20.dp),
+          )
+        }
+    }
+  }
 }
 
 @Composable
@@ -1365,10 +1431,12 @@ fun MessageActions(
             vm.reply = null
             onDismiss()
           }
-        if (allowed("pin"))
-        ActionRow(R.drawable.ic_pin, "سنجاق") {
-          vm.messageAction(m, "pin")
-          onDismiss()
+        if (allowed("pin")) {
+          val pinned = vm.pins.any { it.optLong("id") == m.optLong("id") }
+          ActionRow(R.drawable.ic_pin, if (pinned) "برداشتن سنجاق" else "سنجاق کردن") {
+            vm.messageAction(m, if (pinned) "unpin" else "pin")
+            onDismiss()
+          }
         }
         if (!mine) ActionRow(R.drawable.ic_flag, "گزارش") { confirm = "report" }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
