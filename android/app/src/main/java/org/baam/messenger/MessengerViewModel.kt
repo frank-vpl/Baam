@@ -148,6 +148,30 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     error = if (pinned) "گفتگو سنجاق شد ✓" else "سنجاق گفتگو برداشته شد ✓"
   }
 
+  /** One-sided clear: history disappears only for me. */
+  fun clearHistory(chat: JSONObject) = launch {
+    val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
+    api.call("POST", "/conversations/$cid/clear")
+    if (selected?.optLong("id") == cid) {
+      messages = emptyList()
+      pins = emptyList()
+    }
+    refreshLists()
+    error = "تاریخچه برای تو پاک شد ✓"
+  }
+
+  /** One-sided private-chat delete: peer keeps the chat and history. */
+  fun deleteChatSelf(chat: JSONObject) = launch {
+    val cid = chat.optLong("id").takeIf { it > 0 } ?: return@launch
+    api.call("DELETE", "/conversations/$cid?scope=self")
+    if (selected?.optLong("id") == cid) {
+      selected = null
+      messages = emptyList()
+    }
+    refreshLists()
+    error = "گفتگو برای تو حذف شد ✓"
+  }
+
   fun loadMoreChats() = launch {
     val before = chats.lastOrNull()?.optLong("id")?.takeIf { it > 0 } ?: return@launch
     chats =
