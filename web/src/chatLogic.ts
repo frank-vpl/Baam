@@ -155,7 +155,8 @@ export interface Reaction { emoji: string; count: number; mine: boolean }
  * Toggle/switch my reaction locally (optimistic). Tapping my own chip again
  * (value '' or the same emoji) removes it; tapping another emoji moves mine.
  */
-export function toggleReaction(reactions: Reaction[] = [], value: string): Reaction[] {
+export function toggleReaction(reactions: Reaction[] | null | undefined, value: string): Reaction[] {
+  reactions = reactions ?? [];
   const mine = reactions.find(r => r.mine);
   const withoutMine = reactions
     .map(r => r.mine ? { ...r, count: r.count - 1, mine: false } : r)
