@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -142,6 +143,17 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 }
 
 /** آنلاین / آخرین بازدید امروز ۱۴:۳۰ / دیروز / تاریخ, device timezone. */
+/** Infinite scroll: auto-load the next page near the end of a lazy list. */
+@Composable
+fun InfiniteScrollEffect(state: LazyListState, itemCount: Int, onLoadMore: () -> Unit) {
+  LaunchedEffect(state, itemCount) {
+    snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+      .collect { last ->
+        if (itemCount > 0 && last >= itemCount - 5) onLoadMore()
+      }
+  }
+}
+
 /**
  * @username is always physical-left and LTR, even inside the RTL layout:
  * the @ stays glued to the left edge and the name reads left-to-right.
