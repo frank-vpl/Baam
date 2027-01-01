@@ -194,62 +194,51 @@ fun AudioMiniPlayer() {
 }
 
 /**
- * Subtle incoming-message tone, synthesized locally (no asset, no network).
- * A short soft sine blip with a fade envelope on the notification stream,
- * throttled so a burst of messages never becomes a burst of beeps.
+ * Incoming-message chat sound: a short tone bundled in the APK
+ * (res/raw/chat_incoming.wav, generated locally — nothing is downloaded
+ * from the internet), played through SoundPool on the notification
+ * stream at full volume, throttled so a burst of messages never becomes
+ * a burst of beeps. The pool is created and the sample preloaded on
+ * first use; if a play arrives before loading finishes it is replayed
+ * as soon as the sample is ready.
  */
 object ChatSound {
   private var lastPlayedAt = 0L
-  private val handler = Handler(Looper.getMainLooper())
+  private var pool: android.media.SoundPool? = null
+  private var sampleId = 0
+  private var sampleReady = false
+  private var playWhenReady = false
 
-  fun playIncoming() {
+  fun playIncoming(context: Context) {
     val now = android.os.SystemClock.elapsedRealtime()
     if (now - lastPlayedAt < 900L) return
     lastPlayedAt = now
     runCatching {
-      val sampleRate = 44100
-      val durationMs = 130
-      val count = sampleRate * durationMs / 1000
-      val buffer = ShortArray(count)
-      for (i in 0 until count) {
-        val t = i.toDouble() / sampleRate
-        // Gentle two-step pitch (660 -> 880 Hz) with attack/decay envelope.
-        val freq = if (i < count / 2) 660.0 else 880.0
-        val envelope = kotlin.math.sin(Math.PI * i / count)
-        buffer[i] =
-          (kotlin.math.sin(2 * Math.PI * freq * t) * envelope * 0.22 * Short.MAX_VALUE)
-            .toInt()
-            .toShort()
-      }
-      val track =
-        android.media.AudioTrack.Builder()
-          .setAudioAttributes(
-            android.media.AudioAttributes.Builder()
-              .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-              .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-              .build()
-          )
-          .setAudioFormat(
-            android.media.AudioFormat.Builder()
-              .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-              .setSampleRate(sampleRate)
-              .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-              .build()
-          )
-          .setBufferSizeInBytes(buffer.size * 2)
-          .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-          .build()
-      track.write(buffer, 0, buffer.size)
-      track.play()
-      handler.postDelayed(
-        {
-          runCatching {
-            track.stop()
-            track.release()
+      if (pool == null) {
+        val created =
+          android.media.SoundPool.Builder()
+            .setMaxStreams(2)
+            .setAudioAttributes(
+              android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            )
+            .build()
+        pool = created
+        created.setOnLoadCompleteListener { _, id, status ->
+          if (id == sampleId && status == 0) {
+            sampleReady = true
+            if (playWhenReady) {
+              playWhenReady = false
+              created.play(sampleId, 1f, 1f, 1, 0, 1f)
+            }
           }
-        },
-        durationMs + 120L,
-      )
+        }
+        sampleId = created.load(context.applicationContext, R.raw.chat_incoming, 1)
+      }
+      val active = pool ?: return
+      if (sampleReady) active.play(sampleId, 1f, 1f, 1, 0, 1f) else playWhenReady = true
     }
   }
 }
