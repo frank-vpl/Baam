@@ -122,6 +122,8 @@ func (a *App) Handler() http.Handler {
 	route("GET", "/admin/reports", a.reports)
 	route("PATCH", "/admin/reports/{id}", a.closeReport)
 	route("PATCH", "/admin/reports", a.bulkReports)
+	route("DELETE", "/admin/reports/{id}", a.deleteReport)
+	route("DELETE", "/admin/reports", a.clearReports)
 	route("PATCH", "/admin/conversations/{id}", a.adminConversation)
 	route("GET", "/admin/conversations", a.adminConversationSearch)
 	route("GET", "/admin/forced-channel", a.forcedChannel)
