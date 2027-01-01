@@ -63,7 +63,14 @@ type Member struct {
 	ReadID         uint64    `json:"read_id"`
 	Muted          bool       `json:"muted"`
 	PinnedAt       *time.Time `json:"pinned_at,omitempty"`
+	ClearedUpTo    uint64     `json:"cleared_up_to"`
+	HiddenChat     bool       `json:"hidden_chat"`
 	CreatedAt      time.Time  `json:"created_at"`
+}
+type MessageView struct {
+	MessageID uint64    `gorm:"primaryKey;index" json:"message_id"`
+	UserID    uint64    `gorm:"primaryKey" json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
 }
 type Invitation struct {
 	ID             uint64    `json:"id"`
