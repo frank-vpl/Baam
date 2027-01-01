@@ -237,6 +237,8 @@ fun AuthScreen(vm: MessengerViewModel) {
     }
   fun shown(error: String?, value: String) =
     if (submitted || value.isNotEmpty()) error else null
+  val usernameTaken =
+    if (register) rememberAvailability(vm, "user", username, server = server) else null
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -304,7 +306,7 @@ fun AuthScreen(vm: MessengerViewModel) {
         username,
         { username = it },
         "آیدی انگلیسی؛ حداقل ۳ کاراکتر",
-        error = shown(usernameError, username),
+        error = shown(usernameError, username) ?: usernameTaken,
       )
     }
     if (vm.error.isNotEmpty())
@@ -328,7 +330,7 @@ fun AuthScreen(vm: MessengerViewModel) {
           serverError != null ||
             emailError != null ||
             passwordError != null ||
-            (register && (nameError != null || usernameError != null))
+            (register && (nameError != null || usernameError != null || usernameTaken != null))
         if (!invalid)
           runCatching { vm.api.store.server = server }
             .onFailure { vm.error = it.message ?: "آدرس نادرست است" }
@@ -375,7 +377,7 @@ fun Field(
     supportingText =
       error?.let { e -> { Text(e, color = MaterialTheme.colorScheme.error) } },
     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
     shape = RoundedCornerShape(16.dp),
   )
 }
@@ -556,7 +558,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
       Avatar(vm, title, chat.optLong("avatar_id"), 56)
       Spacer(Modifier.width(14.dp))
       Column(Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(
             title,
             style = MaterialTheme.typography.titleMedium,
@@ -577,7 +579,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(
             preview,
             style = MaterialTheme.typography.bodyMedium,
@@ -851,6 +853,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
   var slug by remember { mutableStateOf("") }
   var identity by remember { mutableStateOf("") }
   var public by remember { mutableStateOf(false) }
+  val slugTaken = if (kind != "direct") rememberAvailability(vm, "conversation", slug) else null
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
@@ -865,8 +868,8 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
         if (kind == "direct") Field(identity, { identity = it }, "ایمیل یا آیدی کاربر")
         else {
           Field(title, { title = it }, "عنوان")
-          Field(slug, { slug = it }, "آیدی انگلیسی")
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Field(slug, { slug = it }, "آیدی انگلیسی", error = slugTaken)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(public, { public = it }, colors = signalCheckboxColors())
             Text("عمومی")
           }
@@ -876,9 +879,12 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
     confirmButton = {
       Button(
         onClick = {
-          vm.create(kind, title, slug, if (public) "public" else "private", identity)
-          onDismiss()
+          if (slugTaken == null) {
+            vm.create(kind, title, slug, if (public) "public" else "private", identity)
+            onDismiss()
+          }
         },
+        enabled = slugTaken == null,
         shape = RoundedCornerShape(20.dp),
         colors = signalButtonColors(),
       ) {
@@ -895,7 +901,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
   var deleteTarget by remember { mutableStateOf<JSONObject?>(null) }
   LaunchedEffect(Unit) { vm.loadContacts() }
   Column(Modifier.padding(horizontal = 16.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Box(Modifier.weight(1f)) { Field(identity, { identity = it }, "افزودن با ایمیل یا آیدی") }
       Spacer(Modifier.width(8.dp))
       FilledIconButton(
@@ -920,7 +926,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
           Avatar(vm, u.text("name"), u.optLong("avatar_id"), 52)
           Spacer(Modifier.width(14.dp))
           Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Text(u.text("name"), style = MaterialTheme.typography.titleMedium)
               Spacer(Modifier.width(6.dp))
               Badge(u.text("badge"))
@@ -985,7 +991,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Avatar(vm, user.text("name"), user.optLong("avatar_id"), 96)
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(user.text("name"), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.width(6.dp))
         Badge(user.text("badge"))
@@ -1001,8 +1007,8 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       }
     }
     Field(name, { name = it }, "نام نمایشی")
-    Field(username, { username = it }, "آیدی")
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Switch(invites, { invites = it }, colors = signalSwitchColors())
       Spacer(Modifier.width(10.dp))
       Text("اجازه دریافت دعوت")
