@@ -208,9 +208,23 @@ class Api(val context: Context) {
       .connectTimeout(15, TimeUnit.SECONDS)
       .readTimeout(45, TimeUnit.SECONDS)
       .writeTimeout(180, TimeUnit.SECONDS)
-      .pingInterval(30, TimeUnit.SECONDS)
+      .dispatcher(
+        Dispatcher().apply {
+          maxRequests = 32
+          maxRequestsPerHost = 16
+        }
+      )
       .followRedirects(false)
       .followSslRedirects(false)
+      .build()
+
+  // The realtime socket gets its own client/dispatcher so a large upload
+  // (or many API calls) can never starve its pings and drop the connection.
+  val socketClient =
+    client.newBuilder()
+      .dispatcher(Dispatcher())
+      .pingInterval(20, TimeUnit.SECONDS)
+      .readTimeout(0, TimeUnit.MILLISECONDS)
       .build()
 
   fun request(path: String): Request.Builder =
@@ -281,12 +295,21 @@ class Api(val context: Context) {
             (resolver.openInputStream(uri) ?: throw IOException("فایل خوانده نشد")).use { input ->
               val buffer = ByteArray(65536)
               var done = 0L
+              var lastPercent = -1
               while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
                 sink.write(buffer, 0, n)
                 done += n
-                if (size > 0) onProgress((done.toFloat() / size).coerceIn(0f, 1f))
+                if (size > 0) {
+                  // Only whole-percent changes reach Compose; updating state
+                  // per 64KB chunk recomposes the whole screen constantly.
+                  val percent = ((done * 100) / size).toInt().coerceIn(0, 100)
+                  if (percent != lastPercent) {
+                    lastPercent = percent
+                    onProgress(percent / 100f)
+                  }
+                }
               }
             }
           }
