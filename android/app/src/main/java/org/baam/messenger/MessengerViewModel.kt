@@ -462,7 +462,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
    * Switch the home-list filter and refetch its first page from the
    * server. Tapping the active filter just refreshes it.
    */
-  fun setChatFilter(filter: String) {
+  fun updateChatFilter(filter: String) {
     if (filter !in setOf("all", "unread", "groups", "channels")) return
     if (filter == chatFilter) {
       launch { refreshLists() }

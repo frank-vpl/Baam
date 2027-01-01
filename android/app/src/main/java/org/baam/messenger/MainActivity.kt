@@ -1063,7 +1063,7 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
                   ) { (key, label) ->
                     FilterChip(
                       selected = vm.chatFilter == key,
-                      onClick = { vm.setChatFilter(key) },
+                      onClick = { vm.updateChatFilter(key) },
                       label = { Text(label) },
                       colors = signalChipColors(),
                     )
