@@ -701,6 +701,11 @@ func (a *App) react(w http.ResponseWriter, r *http.Request, u User) {
 			return e
 		}
 		if m.SenderID != u.ID {
+			// A muted conversation produces no reaction notification.
+			var author Member
+			if e := tx.Where("conversation_id = ? AND user_id = ?", m.ConversationID, m.SenderID).First(&author).Error; e == nil && author.Muted {
+				return nil
+			}
 			// Telegram-style reaction notification for the message
 			// author: one unseen row per (message, reactor); changing
 			// the emoji refreshes it back to unseen.
