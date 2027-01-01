@@ -614,10 +614,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var isContact by remember(cid) { mutableStateOf(false) }
   var public by remember(cid) { mutableStateOf(c.text("visibility") == "public") }
   var members by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-  var membersEnd by remember { mutableStateOf(false) }
-  var membersLoading by remember { mutableStateOf(false) }
-  var selectedMember by remember { mutableStateOf<JSONObject?>(null) }
   var showBans by remember(cid) { mutableStateOf(false) }
+  var showMembers by remember(cid) { mutableStateOf(false) }
   var identity by remember { mutableStateOf("") }
   var deleteConfirm by remember(cid) { mutableStateOf(false) }
   var deleteConfirmFinal by remember(cid) { mutableStateOf(false) }
@@ -643,7 +641,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   LaunchedEffect(cid) {
     if (pending) return@LaunchedEffect
     vm.launch {
-      members = vm.api.list("/conversations/$cid/members")
+      if (direct) members = vm.api.list("/conversations/$cid/members")
       val mine = vm.api.json("GET", "/conversations/$cid")
       muted = mine.optJSONObject("member")?.optBoolean("muted") ?: false
       if (direct) {
@@ -677,25 +675,13 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
     ConversationBanListScreen(vm, c) { showBans = false }
     return
   }
+  if (showMembers && !direct) {
+    ConversationMembersScreen(vm, c, allowed("manage_admins")) { showMembers = false }
+    return
+  }
   Column(Modifier.fillMaxSize()) {
     Header(if (direct) "اطلاعات کاربر" else "اطلاعات گفتگو", onBack)
     val infoState = rememberLazyListState()
-    InfiniteScrollEffect(infoState, members.size + 6) {
-      if (!membersEnd && !membersLoading && members.isNotEmpty()) {
-        membersLoading = true
-        vm.launch {
-          try {
-            val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
-            val next = vm.api.list("/conversations/$cid/members?after=$last")
-            members =
-              (members + next).distinctBy { it.optJSONObject("user")?.optLong("id") ?: 0 }
-            if (next.size < 30) membersEnd = true
-          } finally {
-            membersLoading = false
-          }
-        }
-      }
-    }
     LazyColumn(
       state = infoState,
       contentPadding = PaddingValues(16.dp),
@@ -1022,35 +1008,15 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
       }
       if (!direct) {
-        item { Text("اعضا و مدیران", style = MaterialTheme.typography.titleMedium) }
-        items(members, key = { it.optJSONObject("user")?.optLong("id") ?: 0 }) { entry ->
-          val user = entry.optJSONObject("user") ?: JSONObject()
-          val memberPerms =
-            runCatching { JSONObject(entry.optJSONObject("member")?.text("permissions") ?: "{}") }
-              .getOrDefault(JSONObject())
-          val isMemberOwner = user.optLong("id") == c.optLong("owner_id")
-          val isAdminMember =
-            isMemberOwner || memberPerms.keys().asSequence().any { memberPerms.optBoolean(it) }
-          ListItem(
-            headlineContent = {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(user.text("name"))
-                Badge(user.text("badge"))
-              }
-            },
-            supportingContent = {
-              Column {
-                UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (isMemberOwner || isAdminMember)
-                  Text(if (isMemberOwner) "مالک" else "مدیر", style = MaterialTheme.typography.bodySmall)
-              }
-            },
-            leadingContent = { Avatar(vm, user.text("name"), user.optLong("avatar_id")) },
-            trailingContent = {
-              if (allowed("manage_admins") && user.optLong("id") != vm.userId && !isMemberOwner)
-                TextButton(onClick = { selectedMember = entry }) { Text("مدیریت") }
-            },
-          )
+        item {
+          OutlinedButton(
+            onClick = { showMembers = true },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+          ) {
+            val count = c.optLong("member_count")
+            Text(if (count > 0) "اعضا و مدیران ($count)" else "اعضا و مدیران")
+          }
         }
         item {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1102,18 +1068,6 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
       }
     }
-  }
-  selectedMember?.let { entry ->
-    MemberDialog(
-      vm,
-      c,
-      entry,
-      onDismiss = { selectedMember = null },
-      onChanged = {
-        vm.launch { members = vm.api.list("/conversations/$cid/members") }
-        selectedMember = null
-      },
-    )
   }
   if (removeContactConfirm && peer != null)
     ConfirmDialog(
@@ -1413,6 +1367,131 @@ fun MemberDialog(
           onChanged()
         }
       }
+  }
+}
+
+/**
+ * Group/channel members on their own page (opened from a button in the
+ * info page, so the info actions stay reachable): cursor pagination
+ * (GET /conversations/{id}/members?limit=30&after={lastUserId}) with
+ * infinite scroll, owner/admin labels and the manage dialog.
+ */
+@Composable
+fun ConversationMembersScreen(
+  vm: MessengerViewModel,
+  c: JSONObject,
+  canManage: Boolean,
+  onBack: () -> Unit,
+) {
+  val cid = c.optLong("id")
+  val pageSize = 30
+  var members by remember(cid) { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var loading by remember(cid) { mutableStateOf(false) }
+  var loaded by remember(cid) { mutableStateOf(false) }
+  var end by remember(cid) { mutableStateOf(false) }
+  var loadError by remember(cid) { mutableStateOf("") }
+  var selectedMember by remember(cid) { mutableStateOf<JSONObject?>(null) }
+
+  fun loadMore() {
+    if (loading || end) return
+    loading = true
+    loadError = ""
+    vm.launch {
+      try {
+        val cursor = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
+        val path =
+          "/conversations/$cid/members?limit=$pageSize" +
+            if (cursor > 0) "&after=$cursor" else ""
+        val next = vm.api.list(path)
+        members =
+          (members + next).distinctBy { it.optJSONObject("user")?.optLong("id") ?: 0 }
+        if (next.size < pageSize) end = true
+        loaded = true
+      } catch (e: Throwable) {
+        loadError = e.message ?: "بارگذاری فهرست اعضا انجام نشد"
+      } finally {
+        loading = false
+      }
+    }
+  }
+
+  LaunchedEffect(cid) { loadMore() }
+  val listState = rememberLazyListState()
+  InfiniteScrollEffect(listState, members.size + 2) { loadMore() }
+
+  Column(Modifier.fillMaxSize()) {
+    Header("اعضا و مدیران", onBack, subtitle = c.text("title"))
+    LazyColumn(
+      state = listState,
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (loadError.isNotBlank()) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(loadError, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { loadMore() }) { Text("تلاش دوباره") }
+          }
+        }
+      }
+      if (loaded && members.isEmpty() && loadError.isBlank()) {
+        item { Text("عضوی پیدا نشد.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+      }
+      items(members, key = { it.optJSONObject("user")?.optLong("id") ?: 0 }) { entry ->
+        val user = entry.optJSONObject("user") ?: JSONObject()
+        val memberPerms =
+          runCatching { JSONObject(entry.optJSONObject("member")?.text("permissions") ?: "{}") }
+            .getOrDefault(JSONObject())
+        val isMemberOwner = user.optLong("id") == c.optLong("owner_id")
+        val isAdminMember =
+          isMemberOwner || memberPerms.keys().asSequence().any { memberPerms.optBoolean(it) }
+        ListItem(
+          headlineContent = {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(user.text("name"))
+              Badge(user.text("badge"))
+            }
+          },
+          supportingContent = {
+            Column {
+              UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (isMemberOwner || isAdminMember)
+                Text(if (isMemberOwner) "مالک" else "مدیر", style = MaterialTheme.typography.bodySmall)
+            }
+          },
+          leadingContent = { Avatar(vm, user.text("name"), user.optLong("avatar_id")) },
+          trailingContent = {
+            if (canManage && user.optLong("id") != vm.userId && !isMemberOwner)
+              TextButton(onClick = { selectedMember = entry }) { Text("مدیریت") }
+          },
+        )
+      }
+      if (loading) {
+        item {
+          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(28.dp))
+          }
+        }
+      }
+    }
+  }
+  selectedMember?.let { entry ->
+    MemberDialog(
+      vm,
+      c,
+      entry,
+      onDismiss = { selectedMember = null },
+      onChanged = {
+        members = emptyList()
+        end = false
+        loaded = false
+        selectedMember = null
+        loadMore()
+      },
+    )
   }
 }
 
