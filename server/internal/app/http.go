@@ -524,6 +524,8 @@ func (a *App) conversationViews(cs []Conversation, u User) []Conversation {
 		}
 		if me, ok := mine[c.ID]; ok {
 			c.MyPermissions = me.Permissions
+			c.Muted = me.Muted
+			c.SoundMuted = me.SoundMuted
 			c.Pinned = me.PinnedAt != nil
 			c.PinnedAt = me.PinnedAt
 			if !c.CanPost {
@@ -1125,13 +1127,21 @@ func (a *App) editMember(w http.ResponseWriter, r *http.Request, u User) {
 	var b struct {
 		Permissions map[string]bool
 		Muted       *bool
+		SoundMuted  *bool `json:"sound_muted"`
 	}
 	decode(r, &b)
-	if b.Muted != nil {
+	if b.Muted != nil || b.SoundMuted != nil {
 		if target != u.ID {
 			fail(403, "only your mute setting can be changed")
 		}
-		check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).Update("muted", *b.Muted).Error)
+		updates := map[string]any{}
+		if b.Muted != nil {
+			updates["muted"] = *b.Muted
+		}
+		if b.SoundMuted != nil {
+			updates["sound_muted"] = *b.SoundMuted
+		}
+		check(a.DB.Model(&Member{}).Where("conversation_id = ? AND user_id = ?", c.ID, u.ID).Updates(updates).Error)
 		respond(w, 200, map[string]bool{"ok": true})
 		return
 	}
