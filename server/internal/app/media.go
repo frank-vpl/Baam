@@ -88,7 +88,41 @@ type encryptedReader struct {
 }
 
 func (a *App) openEncrypted(m Media) (*encryptedReader, error) {
-	f, e := os.Open(filepath.Join(a.Config.Storage, m.Path))
+	localPath := filepath.Join(a.Config.Storage, m.Path)
+	if m.StorageID != "" && m.StorageID != "local" {
+		cacheDir := filepath.Join(a.Config.Storage, "cache")
+		_ = os.MkdirAll(cacheDir, 0700)
+		localPath = filepath.Join(cacheDir, m.Path)
+		if _, e := os.Stat(localPath); e != nil {
+			c, ok := a.loadStorage().byID(m.StorageID)
+			if !ok {
+				return nil, errors.New("storage backend unavailable")
+			}
+			rc, e := a.storageGet(c, m.Path)
+			if e != nil {
+				return nil, e
+			}
+			tmp, e := os.CreateTemp(cacheDir, ".fetch-")
+			if e != nil {
+				_ = rc.Close()
+				return nil, e
+			}
+			_, e = io.Copy(tmp, rc)
+			_ = rc.Close()
+			_ = tmp.Close()
+			if e != nil {
+				_ = os.Remove(tmp.Name())
+				return nil, e
+			}
+			if e = os.Rename(tmp.Name(), localPath); e != nil {
+				_ = os.Remove(tmp.Name())
+				if _, e2 := os.Stat(localPath); e2 != nil {
+					return nil, e
+				}
+			}
+		}
+	}
+	f, e := os.Open(localPath)
 	if e != nil {
 		return nil, e
 	}
@@ -270,7 +304,8 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 	if (kind == "voice" || kind == "music") && !strings.HasPrefix(detected, "audio/") && detected != "application/ogg" && detected != "video/webm" {
 		fail(400, "unsupported audio container")
 	}
-	m := Media{OwnerID: u.ID, Kind: kind, Purpose: purpose, Name: name, MIME: detected, Path: randomToken(24) + ".bin", UploadID: uploadID}
+	backend := a.currentStorage()
+	m := Media{OwnerID: u.ID, Kind: kind, Purpose: purpose, Name: name, MIME: detected, Path: randomToken(24) + ".bin", UploadID: uploadID, StorageID: backend.ID}
 	check(a.DB.Create(&m).Error)
 	path := filepath.Join(a.Config.Storage, m.Path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -283,11 +318,26 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 		_ = f.Close()
 		if !ok {
 			_ = os.Remove(path)
+			if backend.Type != "local" {
+				_ = a.storageDelete(backend, m.Path)
+			}
 			_ = a.DB.Delete(&m).Error
 		}
 	}()
 	size, err := a.writeEncrypted(f, source, m.ID, max)
 	check(err)
+	if backend.Type != "local" {
+		if _, e := f.Seek(0, io.SeekStart); e != nil {
+			check(e)
+		}
+		info, e := f.Stat()
+		check(e)
+		if e := a.storagePut(backend, m.Path, f, info.Size()); e != nil {
+			fail(502, "storage upload failed")
+		}
+		_ = f.Close()
+		_ = os.Remove(path)
+	}
 	if uploadID != "" && a.uploadCancelled(u.ID, uploadID) {
 		// Cancelled mid/just-after upload: deferred cleanup removes the
 		// partial/complete file and its record; nothing is saved.
@@ -390,7 +440,7 @@ func (a *App) deleteMedia(w http.ResponseWriter, r *http.Request, u User) {
 		fail(409, "media is in use")
 	}
 	check(a.DB.Delete(&Media{}, m.ID).Error)
-	_ = os.Remove(filepath.Join(a.Config.Storage, m.Path))
+	a.deleteStored(m)
 	respond(w, 200, map[string]bool{"ok": true})
 }
 func mediaReferenced(tx *gorm.DB, mid uint64) bool {
@@ -442,7 +492,7 @@ func (a *App) cancelUpload(w http.ResponseWriter, r *http.Request, u User) {
 			continue
 		}
 		check(a.DB.Delete(&Media{}, m.ID).Error)
-		_ = os.Remove(filepath.Join(a.Config.Storage, m.Path))
+		a.deleteStored(m)
 	}
 	respond(w, 200, map[string]bool{"ok": true})
 }
