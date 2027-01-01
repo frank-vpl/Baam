@@ -201,6 +201,21 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
             Text("+${vm.pins.size - 1}", style = MaterialTheme.typography.labelMedium)
         }
       }
+    val visibleMessages =
+      vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+    LaunchedEffect(vm.jumpTarget, visibleMessages.size) {
+      val target = vm.jumpTarget
+      if (target > 0) {
+        val index = visibleMessages.indexOfFirst { it.optLong("id") == target }
+        if (index >= 0) {
+          list.animateScrollToItem(index)
+          vm.highlightId = target
+          delay(1600)
+          if (vm.highlightId == target) vm.highlightId = 0L
+          vm.jumpTarget = 0L
+        }
+      }
+    }
     LazyColumn(
       state = list,
       reverseLayout = true,
@@ -208,8 +223,7 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      val visible =
-        vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+      val visible = visibleMessages
       itemsIndexed(visible, key = { _, it -> it.optLong("id") }) { index, m ->
         val older = visible.getOrNull(index + 1)
         // Explicit Column: with reverseLayout the LazyColumn would otherwise
@@ -476,7 +490,12 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       text = {
         LazyColumn {
           items(vm.pins, key = { it.optLong("id") }) { m ->
-            Column(Modifier.padding(vertical = 6.dp)) {
+            Column(
+              Modifier.padding(vertical = 6.dp).clickable {
+                showPins = false
+                vm.jumpTo(m.optLong("id"))
+              }
+            ) {
               Text(m.text("body").ifBlank { m.text("caption") })
               TextButton(
                 onClick = {
@@ -520,8 +539,22 @@ fun MessageBubble(
   onDownload: (JSONObject) -> Unit,
 ) {
   val mine = m.optLong("sender_id") == vm.userId && vm.userId > 0
-  val bubbleColor = if (mine) SignalBlue else MaterialTheme.colorScheme.secondaryContainer
-  val contentColor = if (mine) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+  val highlighted = vm.highlightId == m.optLong("id") && m.optLong("id") > 0
+  val bubbleColor by
+    androidx.compose.animation.animateColorAsState(
+      targetValue =
+        when {
+          highlighted -> Color(0xFFFFB300)
+          mine -> SignalBlue
+          else -> MaterialTheme.colorScheme.secondaryContainer
+        },
+      animationSpec = tween(350),
+      label = "highlight",
+    )
+  val contentColor =
+    if (highlighted) Color.Black
+    else if (mine) Color.White
+    else MaterialTheme.colorScheme.onSecondaryContainer
   val shape =
     if (mine)
       RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 6.dp, bottomStart = 22.dp)
@@ -657,7 +690,8 @@ fun MessageBubble(
                 Surface(
                   shape = RoundedCornerShape(12.dp),
                   color = contentColor.copy(alpha = 0.14f),
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier =
+                    Modifier.fillMaxWidth().clickable { vm.jumpTo(m.optLong("reply_id")) },
                 ) {
                   Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                     Box(
