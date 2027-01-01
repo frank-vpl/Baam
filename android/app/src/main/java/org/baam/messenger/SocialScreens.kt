@@ -628,6 +628,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var reportConfirm by remember { mutableStateOf(false) }
   var blocked by remember { mutableStateOf(false) }
   var muted by remember { mutableStateOf(false) }
+  var soundMuted by remember { mutableStateOf(false) }
   val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -644,6 +645,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       if (direct) members = vm.api.list("/conversations/$cid/members")
       val mine = vm.api.json("GET", "/conversations/$cid")
       muted = mine.optJSONObject("member")?.optBoolean("muted") ?: false
+      soundMuted = mine.optJSONObject("member")?.optBoolean("sound_muted") ?: false
       if (direct) {
         val peerId =
           members.firstOrNull { (it.optJSONObject("user")?.optLong("id") ?: 0) != vm.userId }
@@ -947,13 +949,53 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               { v ->
                 vm.launch {
                   vm.api.call("PATCH", "/conversations/$cid/members/${vm.userId}", obj("muted" to v))
-                  vm.error = if (v) "گفتگو بی‌صدا شد ✓" else "صدای گفتگو فعال شد ✓"
+                  vm.error = if (v) "اعلان این گفتگو بی‌صدا شد ✓" else "اعلان این گفتگو فعال شد ✓"
                   muted = v
+                  vm.chats =
+                    vm.chats.map {
+                      if (it.optLong("id") == cid) JSONObject(it.toString()).put("muted", v) else it
+                    }
                 }
               },
               colors = signalSwitchColors(),
             )
             Text("بی‌صدا کردن اعلان این گفتگو")
+          }
+        }
+      }
+      if (!pending) item {
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Switch(
+              !soundMuted,
+              { v ->
+                vm.launch {
+                  vm.api.call(
+                    "PATCH",
+                    "/conversations/$cid/members/${vm.userId}",
+                    obj("sound_muted" to !v),
+                  )
+                  vm.error = if (v) "صدای این گفتگو فعال شد ✓" else "صدای این گفتگو خاموش شد ✓"
+                  soundMuted = !v
+                  vm.chats =
+                    vm.chats.map {
+                      if (it.optLong("id") == cid)
+                        JSONObject(it.toString()).put("sound_muted", !v)
+                      else it
+                    }
+                }
+              },
+              colors = signalSwitchColors(),
+            )
+            Text("صدای این گفتگو")
           }
         }
       }
