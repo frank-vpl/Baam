@@ -717,3 +717,18 @@ func TestAllowedReactionsRestriction(t *testing.T) {
 	h.call(h.two, "PUT", fmt.Sprintf("/messages/%d/reaction", post), map[string]string{"emoji": "😂"}, 403)
 	h.call(h.two, "PUT", fmt.Sprintf("/messages/%d/reaction", post), map[string]string{"emoji": "🖕"}, 200)
 }
+
+func TestStoryViewersOwnerOnly(t *testing.T) {
+	h := setup(t)
+	story := mid(h.call(h.one, "POST", "/stories", map[string]any{"media_id": 0, "caption": "hi", "audience": "public"}, 201))
+	h.call(h.two, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
+	h.call(h.two, "POST", fmt.Sprintf("/stories/%d/view", story), nil, 200)
+	h.call(h.two, "GET", fmt.Sprintf("/stories/%d/viewers", story), nil, 403)
+	body := h.call(h.one, "GET", fmt.Sprintf("/stories/%d/viewers?limit=1", story), nil, 200)
+	if !bytes.Contains(body, []byte("bob")) {
+		t.Fatalf("owner must see viewer once: %s", body)
+	}
+	if !bytes.Contains(h.call(h.one, "GET", "/stories", nil, 200), []byte(`"view_count":1`)) {
+		t.Fatal("owner story list must carry view_count=1")
+	}
+}
