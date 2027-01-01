@@ -154,6 +154,11 @@ type Story struct {
 	ExpiresAt time.Time `gorm:"index" json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
 }
+type StoryView struct {
+	StoryID   uint64    `gorm:"primaryKey;index" json:"story_id"`
+	UserID    uint64    `gorm:"primaryKey" json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
 type Report struct {
 	ID         uint64    `json:"id"`
 	UserID     uint64    `json:"user_id"`
