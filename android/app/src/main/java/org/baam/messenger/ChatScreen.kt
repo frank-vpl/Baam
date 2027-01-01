@@ -981,11 +981,12 @@ fun MessageBubble(
           Row(
             Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart)
               .offset(y = 12.dp)
-              .padding(horizontal = 10.dp),
+              .padding(horizontal = 10.dp)
+              .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             reactions.forEach { r ->
-              val isMine = (r.text("emoji") == "❤" || r.text("emoji") == "❤️") && liked
+              val isMine = r.optBoolean("mine") || ((r.text("emoji") == "❤" || r.text("emoji") == "❤️") && liked)
               Surface(
                 shape = RoundedCornerShape(14.dp),
                 color =
@@ -1206,6 +1207,8 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
   text: String,
   primary: Color,
   monoBg: Color,
+  revealedSpoilers: Set<Int> = emptySet(),
+  spoilerBase: Int = 0,
 ) {
   var i = 0
   fun findClose(marker: String, from: Int): Int = text.indexOf(marker, from)
@@ -1216,7 +1219,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
         val end = findClose("```", i + 3)
         if (end > i + 3) {
           withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
-            appendRich(text.substring(i + 3, end).trim('\n'), primary, monoBg)
+            appendRich(text.substring(i + 3, end).trim('\n'), primary, monoBg, revealedSpoilers, spoilerBase + i + 3)
           }
           i = end + 3
           continue
@@ -1225,14 +1228,34 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
       rest.startsWith("`") -> {
         val end = findClose("`", i + 1)
         if (end > i + 1) {
+          pushStringAnnotation("mono", text.substring(i + 1, end))
           withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
             append(text.substring(i + 1, end))
           }
+          pop()
           i = end + 1
           continue
         }
       }
-      rest.startsWith("**") || rest.startsWith("__") || rest.startsWith("~~") || rest.startsWith("||") -> {
+      rest.startsWith("||") -> {
+        val end = findClose("||", i + 2)
+        if (end > i + 2) {
+          val key = spoilerBase + i
+          pushStringAnnotation("spoiler", key.toString())
+          if (key in revealedSpoilers)
+            withStyle(SpanStyle(background = monoBg.copy(alpha = 0.55f))) {
+              appendRich(text.substring(i + 2, end), primary, monoBg, revealedSpoilers, spoilerBase + i + 2)
+            }
+          else
+            withStyle(SpanStyle(background = monoBg.copy(alpha = 0.95f), color = Color.Transparent)) {
+              append("▒".repeat((end - i - 2).coerceIn(3, 24)))
+            }
+          pop()
+          i = end + 2
+          continue
+        }
+      }
+      rest.startsWith("**") || rest.startsWith("__") || rest.startsWith("~~") -> {
         val marker = rest.substring(0, 2)
         val end = findClose(marker, i + 2)
         if (end > i + 2) {
@@ -1240,10 +1263,9 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
             when (marker) {
               "**" -> SpanStyle(fontWeight = FontWeight.Bold)
               "__" -> SpanStyle(fontStyle = FontStyle.Italic)
-              "~~" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-              else -> SpanStyle(background = monoBg, color = Color.Transparent)
+              else -> SpanStyle(textDecoration = TextDecoration.LineThrough)
             }
-          withStyle(style) { appendRich(text.substring(i + 2, end), primary, monoBg) }
+          withStyle(style) { appendRich(text.substring(i + 2, end), primary, monoBg, revealedSpoilers, spoilerBase + i + 2) }
           i = end + 2
           continue
         }
@@ -1254,7 +1276,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
           val url = m.groupValues[2]
           pushStringAnnotation("url", if (url.startsWith("http")) url else "https://$url")
           withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) {
-            appendRich(m.groupValues[1], primary, monoBg)
+            appendRich(m.groupValues[1], primary, monoBg, revealedSpoilers, spoilerBase + i + 1)
           }
           pop()
           i += m.range.last + 1
@@ -1264,11 +1286,21 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
     }
     val link = linkRegex.find(rest)
     val mention = mentionRegex.find(rest)
+    val markerAt =
+      listOf("```", "`", "**", "__", "~~", "||", "[")
+        .map { rest.indexOf(it, 1) }
+        .filter { it > 0 }
+        .minOrNull()
     val next =
       listOfNotNull(
         link?.let { it.range.first to ("url" to it) },
         mention?.let { it.range.first to ("mention" to it) },
       ).minByOrNull { it.first }
+    if (markerAt != null && (next == null || markerAt < next.first)) {
+      append(rest.substring(0, markerAt))
+      i += markerAt
+      continue
+    }
     if (next == null) {
       append(rest)
       break
@@ -1296,11 +1328,14 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
   val primary = if (color == Color.White) Color(0xFFBBD3FF) else SignalBlue
   val monoBg = color.copy(alpha = 0.18f)
   val context = LocalContext.current
+  var revealedSpoilers by remember(text) { mutableStateOf<Set<Int>>(emptySet()) }
   Column(Modifier.width(IntrinsicSize.Max)) {
-    text.split("\n").forEach { line ->
+    text.split("\n").forEachIndexed { lineIndex, line ->
       val rtl = lineIsRtl(line)
       val annotated =
-        remember(line, primary, monoBg) { buildAnnotatedString { appendRich(line, primary, monoBg) } }
+        remember(line, primary, monoBg, revealedSpoilers) {
+          buildAnnotatedString { appendRich(line, primary, monoBg, revealedSpoilers, lineIndex * 100000) }
+        }
       Box(Modifier.fillMaxWidth(), contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
         @Suppress("DEPRECATION")
         ClickableText(
@@ -1311,7 +1346,16 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
               textAlign = if (rtl) TextAlign.Right else TextAlign.Left,
             ),
           onClick = { offset ->
-            annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
+            annotated.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
+              val key = it.item.toIntOrNull() ?: -1
+              revealedSpoilers = if (key in revealedSpoilers) revealedSpoilers - key else revealedSpoilers + key
+            }
+              ?: annotated.getStringAnnotations("mono", offset, offset).firstOrNull()?.let {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("mono", it.item))
+                android.widget.Toast.makeText(context, "کپی شد ✓", android.widget.Toast.LENGTH_SHORT).show()
+              }
+              ?: annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
               runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item))) }
             }
               ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
@@ -1792,16 +1836,17 @@ fun MessageActions(
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
         // Multi-emoji reaction picker (admin-restricted set when set).
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.padding(bottom = 10.dp),
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp, top = 2.dp),
         ) {
+          val myReactions = m.optJSONArray("reactions")?.objects().orEmpty().filter { it.optBoolean("mine") }.map { it.text("emoji") }.toSet()
           allowedReactions(chat).forEach { emoji ->
+            val selected = emoji in myReactions || ((emoji == "❤" || emoji == "❤️") && m.optLong("id") in vm.liked)
             Surface(
-              shape = RoundedCornerShape(16.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerHigh,
-              shadowElevation = 2.dp,
+              shape = RoundedCornerShape(999.dp),
+              color = if (selected) SignalBlue else MaterialTheme.colorScheme.surfaceContainerHigh,
+              shadowElevation = if (selected) 6.dp else 2.dp,
               modifier =
                 Modifier.clickable {
                   vm.reactEmoji(m, emoji)
@@ -1810,8 +1855,8 @@ fun MessageActions(
             ) {
               Text(
                 emoji,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
               )
             }
           }

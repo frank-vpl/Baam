@@ -64,8 +64,9 @@ func (a *App) messageView(m Message, u User) map[string]any {
 	var reactions []struct {
 		Emoji string `json:"emoji"`
 		Count int64  `json:"count"`
+		Mine  bool   `json:"mine"`
 	}
-	check(a.DB.Model(&Reaction{}).Select("emoji, count(*) as count").Where("message_id = ?", m.ID).Group("emoji").Scan(&reactions).Error)
+	check(a.DB.Model(&Reaction{}).Select("emoji, count(*) as count, max(case when user_id = ? then 1 else 0 end) = 1 as mine", u.ID).Where("message_id = ?", m.ID).Group("emoji").Scan(&reactions).Error)
 	view["reactions"] = reactions
 	if m.Kind == "poll" {
 		var p Poll
