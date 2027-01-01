@@ -17,7 +17,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -139,6 +142,26 @@ fun RoundIconButton(icon: Int, description: String, onClick: () -> Unit) {
 }
 
 /** آنلاین / آخرین بازدید امروز ۱۴:۳۰ / دیروز / تاریخ, device timezone. */
+/**
+ * @username is always physical-left and LTR, even inside the RTL layout:
+ * the @ stays glued to the left edge and the name reads left-to-right.
+ */
+@Composable
+fun UsernameText(
+  username: String,
+  color: Color = SignalBlue,
+  style: TextStyle = MaterialTheme.typography.bodySmall,
+) {
+  if (username.isBlank()) return
+  Text(
+    "@$username",
+    color = color,
+    style = style.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left),
+    textAlign = TextAlign.Left,
+    modifier = Modifier.fillMaxWidth(),
+  )
+}
+
 /** Telegram-style compact count: 999, 1k, 3.6k, 12k, 1.2M. */
 fun compactCount(count: Long): String {
   fun scaled(value: Double, suffix: String): String {
