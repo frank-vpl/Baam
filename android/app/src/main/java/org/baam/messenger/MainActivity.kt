@@ -583,7 +583,7 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
       Avatar(vm, title, chat.optLong("avatar_id"), 56)
       Spacer(Modifier.width(14.dp))
       Column(Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
             title,
             style = MaterialTheme.typography.titleMedium,
@@ -591,41 +591,43 @@ fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
           )
-          Spacer(Modifier.width(6.dp))
           Badge(chat.text("badge"))
-          Spacer(Modifier.weight(1f))
-          if (time.isNotBlank())
-            Text(
-              time,
-              style = MaterialTheme.typography.labelMedium,
-              color =
-                if (unread > 0) SignalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-              fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.Normal,
-            )
         }
         Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text(
-            preview,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (unread > 0) {
-            Spacer(Modifier.width(8.dp))
-            Surface(shape = CircleShape, color = SignalBlue) {
-              Text(
-                if (unread > 99) "۹۹+" else unread.toString(),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
+        Text(
+          preview,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Spacer(Modifier.width(10.dp))
+      // Fixed-width time/unread column pinned to the left edge (End in RTL),
+      // so times line up in a straight column across every chat row.
+      Column(
+        Modifier.width(64.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        Text(
+          time.ifBlank { " " },
+          style = MaterialTheme.typography.labelMedium,
+          color = if (unread > 0) SignalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+          fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.Normal,
+          maxLines = 1,
+        )
+        if (unread > 0)
+          Surface(shape = CircleShape, color = SignalBlue) {
+            Text(
+              if (unread > 99) "۹۹+" else unread.toString(),
+              color = Color.White,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
           }
-        }
+        else Spacer(Modifier.height(18.dp))
       }
     }
     HorizontalDivider(
