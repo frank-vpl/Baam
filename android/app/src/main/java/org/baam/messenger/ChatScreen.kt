@@ -212,7 +212,11 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
       itemsIndexed(visible, key = { _, it -> it.optLong("id") }) { index, m ->
         val older = visible.getOrNull(index + 1)
-        if (older == null || older.text("created_at").take(10) != m.text("created_at").take(10))
+        if (
+          older == null ||
+            parseServerTime(older.text("created_at"))?.toLocalDate() !=
+              parseServerTime(m.text("created_at"))?.toLocalDate()
+        )
           DateSeparator(m.text("created_at"))
         MessageBubble(
           vm,
