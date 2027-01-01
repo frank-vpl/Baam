@@ -724,14 +724,39 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
           ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
               InfoRow("آیدی", "@${peer.text("username")}") {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.text("username")))
-                vm.error = "آیدی کپی شد"
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString("@${peer.text("username")}"))
+                vm.error = "آیدی کپی شد ✓"
               }
-              InfoRow("شناسهٔ کاربری", peer.optLong("id").toString())
+              InfoRow("شناسهٔ کاربری", peer.optLong("id").toString()) {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.optLong("id").toString()))
+                vm.error = "شناسه کپی شد ✓"
+              }
               if (peer.text("bio").isNotBlank()) InfoRow("بیو", peer.text("bio")) {
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.text("bio")))
                 vm.error = "بیو کپی شد ✓"
               }
+            }
+          }
+        }
+      }
+      if (!direct) {
+        item {
+          Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+              if (c.text("slug").isNotBlank())
+                InfoRow("آیدی", "@${c.text("slug")}") {
+                  clipboard.setText(androidx.compose.ui.text.AnnotatedString("@${c.text("slug")}"))
+                  vm.error = "آیدی کپی شد ✓"
+                }
+              InfoRow("شناسه", cid.toString()) {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(cid.toString()))
+                vm.error = "شناسه کپی شد ✓"
+              }
+              InfoRow("نوع", if (kind == "channel") "کانال" else "گروه")
             }
           }
         }
