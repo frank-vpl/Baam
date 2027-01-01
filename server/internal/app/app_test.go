@@ -618,3 +618,19 @@ func TestTextStoryAndDailyRoleLimit(t *testing.T) {
 	// Empty text story is invalid; owner is not capped by the member limit.
 	h.call(h.owner, "POST", "/stories", map[string]any{"media_id": 0, "caption": " ", "audience": "public"}, 400)
 }
+
+func TestAdminEditBadgeKeepsSession(t *testing.T) {
+	h := setup(t)
+	alice := h.users[1]
+	// Admin dialog re-sends unchanged email/role/banned plus a new badge/name.
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", alice.ID), map[string]any{
+		"name": "Alice New", "badge": "blue", "email": alice.Email,
+		"username": alice.Username, "role_id": alice.RoleID, "banned": false,
+	}, 200)
+	h.call(h.one, "GET", "/me", nil, 200)
+	// A real role change still ends sessions.
+	carol := h.users[3]
+	role := mid(h.call(h.owner, "POST", "/admin/roles", map[string]any{"name": "vip", "permissions": map[string]bool{"chat.send": true}, "limits": map[string]int{}}, 200))
+	h.call(h.owner, "PATCH", fmt.Sprintf("/admin/users/%d", carol.ID), map[string]any{"role_id": role}, 200)
+	h.call(h.three, "GET", "/me", nil, 401)
+}
