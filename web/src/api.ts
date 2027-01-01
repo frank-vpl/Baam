@@ -55,11 +55,22 @@ export async function upload(session:Session,original:File,kind:string,purpose:s
   });
 }
 export function mediaKind(file:File) {return file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':file.type.startsWith('audio/')?'music':'document';}
-export async function mediaBlob(session:Session,id:number,signal?:AbortSignal) {
-  const response=await fetch(`${session.server}/v1/media/${id}?inline=1`,{headers:{Authorization:`Bearer ${session.token}`},signal,cache:'no-store',credentials:'omit'});
-  if(!response.ok)throw new ApiError(response.status,'Media unavailable');
-  return response.blob();
+const mediaCache=new Map<string,Promise<Blob>>();
+export function mediaBlob(session:Session,id:number,signal?:AbortSignal) {
+  const key=`${session.server}:${id}`;
+  let cached=mediaCache.get(key);
+  if(!cached){
+    cached=(async()=>{const response=await fetch(`${session.server}/v1/media/${id}?inline=1`,{headers:{Authorization:`Bearer ${session.token}`},cache:'no-store',credentials:'omit'});
+      if(!response.ok)throw new ApiError(response.status,'Media unavailable');
+      return response.blob();})();
+    mediaCache.set(key,cached);
+    if(mediaCache.size>24){const first=mediaCache.keys().next().value;if(first&&first!==key)mediaCache.delete(first);}
+    cached.catch(()=>mediaCache.delete(key));
+  }
+  if(!signal)return cached;
+  return Promise.race([cached,new Promise<Blob>((_,reject)=>{if(signal.aborted)reject(new DOMException('Aborted','AbortError'));else signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});})]);
 }
+export function preloadMedia(session:Session,id?:number){if(id)void mediaBlob(session,id).catch(()=>{});}
 export const defaultServer=(import.meta.env?.VITE_API_URL??'').replace(/\/+$/,'');
 export function loadSession():Session|null {
   try {const s=JSON.parse(sessionStorage.getItem('baam-session')||localStorage.getItem('baam-session')||'null') as Session|null;

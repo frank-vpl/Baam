@@ -3,7 +3,7 @@ import { Ban, Bell, BellOff, Camera, Check, ChevronDown, Download, Eye, Globe2, 
 import { Connection, Avatar, Badge, Empty, IconButton, Landscape, MediaView, Modal, useAvailability, useText } from './ui';
 import { isTakenError, TAKEN_EN, TAKEN_FA, USERNAME_PATTERN } from './availability';
 import { chatSoundEnabled, playChatSound, setChatSoundEnabled, unlockChatSound } from './sound';
-import { upload } from './api';
+import { preloadMedia, upload } from './api';
 import type { Chat, Message, Story, User } from './types';
 import type { Messenger } from './Composer';
 import { StoryViewersModal, UserProfileModal } from './Viewers';
@@ -52,6 +52,7 @@ export function StoryViewer({stories,index,onClose,m,onMessage}:{stories:Story[]
   // handles Escape for itself, returning here instead of closing the story).
   const overlay=viewersOpen||!!profileUser;
   useEffect(()=>{setViewersOpen(false);setProfileUser(null);setMediaLoaded(false);},[story?.id]);
+  useEffect(()=>{if(session){preloadMedia(session,stories[current+1]?.media?.id);preloadMedia(session,stories[current+2]?.media?.id);}},[current,session]);
   useEffect(()=>{if(session&&story&&story.user_id!==m.data.user.id)void m.call(`/stories/${story.id}/view`,'POST').catch(()=>{});},[story?.id]);
   useEffect(()=>{const h=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!overlay)onClose();};document.addEventListener('keydown',h);const old=document.body.style.overflow;document.body.style.overflow='hidden';return ()=>{document.removeEventListener('keydown',h);document.body.style.overflow=old;};},[onClose,overlay]);
   const next=()=>{if(current<stories.length-1)setCurrent(current+1);else onClose();};
@@ -63,7 +64,8 @@ export function StoryViewer({stories,index,onClose,m,onMessage}:{stories:Story[]
   const when=new Date(story.created_at);
   const stamp=Number.isNaN(when.getTime())?'':`${when.getFullYear()}-${String(when.getMonth()+1).padStart(2,'0')}-${String(when.getDate()).padStart(2,'0')} ${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`;
   return <div className="story-fullscreen" role="dialog" aria-modal="true" aria-label={story.author.name}><div className="story-stage">
-    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView media={story.media} autoPlay={story.kind==='video'} onLoaded={()=>setMediaLoaded(true)} onEnded={()=>{if(!paused&&!overlay)next();}}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
+    {story.kind==='landscape'?<Landscape/>:story.kind!=='text'&&story.media?.id?<MediaView key={story.id} media={story.media} autoPlay={story.kind==='video'} onLoaded={()=>setMediaLoaded(true)} onEnded={()=>{if(!paused&&!overlay)next();}}/>:<div className="text-story"><p dir="auto">{story.caption}</p></div>}
+    {needsLoad&&!mediaLoaded&&<div className="story-waiting" role="status" aria-label={t('در حال بارگذاری استوری','Waiting for story')}><span className="story-waiting-ring"/></div>}
     {story.kind!=='text'&&story.caption&&<p className="story-caption" dir="auto">{story.caption}</p>}
     <button type="button" className="story-tap story-tap-start" aria-label={t('قبلی','Previous')} onClick={previous}/>
     <button type="button" className="story-tap story-tap-end" aria-label={t('بعدی','Next')} onClick={next}/>
