@@ -1,6 +1,8 @@
 package org.baam.messenger
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -488,36 +490,166 @@ fun AdminRetention(vm: MessengerViewModel) {
 
 @Composable
 fun AdminExplore(vm: MessengerViewModel) {
-  var confirmSave by remember { mutableStateOf(false) }
-  var id by remember { mutableStateOf("") }
+  var query by remember { mutableStateOf("") }
+  var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var selected by remember { mutableStateOf<JSONObject?>(null) }
   var badge by remember { mutableStateOf("") }
   var show by remember { mutableStateOf(true) }
-  Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Field(id, { id = it }, "شناسه عددی گروه یا کانال")
-    BadgePicker(badge) { badge = it }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Switch(show, { show = it }, colors = signalSwitchColors())
-      Text("نمایش در اکسپلور")
-    }
-    Button(onClick = { confirmSave = true }, colors = signalButtonColors()) {
-      Text("ذخیره")
+  var confirmSave by remember { mutableStateOf(false) }
+  fun search() {
+    vm.launch {
+      results =
+        vm.api.list("/admin/conversations?q=${android.net.Uri.encode(query.trim())}")
     }
   }
-  if (confirmSave)
+  LaunchedEffect(Unit) { search() }
+  Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text("اکسپلور و تیک‌ها", style = MaterialTheme.typography.titleLarge)
+    Text(
+      "اول گروه یا کانال را جستجو کن، بعد تیک و نمایش در اکسپلور را ویرایش کن.",
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Box(Modifier.weight(1f)) {
+        Field(query, { query = it }, "جستجوی عنوان، آیدی یا شناسه")
+      }
+      Button(
+        onClick = { search() },
+        shape = RoundedCornerShape(20.dp),
+        colors = signalButtonColors(),
+        modifier = Modifier.height(52.dp),
+      ) {
+        Text("جستجو")
+      }
+    }
+    if (selected == null) {
+      if (results.isEmpty())
+        Text(
+          "گروه یا کانالی پیدا نشد.",
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = 12.dp),
+        )
+      LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(results, key = { it.optLong("id") }) { c ->
+          Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier =
+              Modifier.fillMaxWidth().clickable {
+                selected = c
+                badge = c.text("badge")
+                show = c.optBoolean("explore")
+              },
+          ) {
+            Row(
+              Modifier.padding(14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Avatar(vm, c.text("title"), c.optLong("avatar_id"), 52)
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(c.text("title"), style = MaterialTheme.typography.titleMedium)
+                  Badge(c.text("badge"))
+                }
+                Text(
+                  (if (c.text("kind") == "channel") "کانال" else "گروه") +
+                    " · @${c.text("slug")} · شناسه ${c.optLong("id")}" +
+                    if (c.optBoolean("explore")) " · در اکسپلور" else "",
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+              Text("ویرایش", color = SignalBlue, style = MaterialTheme.typography.labelLarge)
+            }
+          }
+        }
+      }
+    } else {
+      val c = selected!!
+      Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          Modifier.padding(18.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Avatar(vm, c.text("title"), c.optLong("avatar_id"), 80)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(c.text("title"), style = MaterialTheme.typography.titleLarge)
+            Badge(badge)
+          }
+          Text(
+            (if (c.text("kind") == "channel") "کانال" else "گروه") +
+              " · @${c.text("slug")} · شناسه ${c.optLong("id")}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      }
+      Text("تیک تأیید", style = MaterialTheme.typography.titleMedium)
+      BadgePicker(badge) { badge = it }
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Switch(show, { show = it }, colors = signalSwitchColors())
+          Text("نمایش در اکسپلور")
+        }
+      }
+      if (show && c.text("visibility") != "public")
+        Text(
+          "این گفتگو عمومی نیست؛ برای نمایش در اکسپلور اول باید عمومی شود.",
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodySmall,
+        )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+          onClick = { confirmSave = true },
+          shape = RoundedCornerShape(24.dp),
+          colors = signalButtonColors(),
+          modifier = Modifier.weight(1f).height(52.dp),
+        ) {
+          Text("ذخیره")
+        }
+        OutlinedButton(
+          onClick = { selected = null },
+          shape = RoundedCornerShape(24.dp),
+          modifier = Modifier.weight(1f).height(52.dp),
+        ) {
+          Text("بازگشت به جستجو")
+        }
+      }
+    }
+  }
+  if (confirmSave && selected != null)
     ConfirmDialog(
       title = "ذخیره تنظیمات اکسپلور؟",
-      text = "نمایش در اکسپلور و تیک این گروه یا کانال تغییر می‌کند.",
+      text = "نمایش در اکسپلور و تیک «${selected!!.text("title")}» تغییر می‌کند.",
       confirmLabel = "ذخیره",
       danger = false,
       onDismiss = { confirmSave = false },
     ) {
+      val target = selected!!.optLong("id")
       vm.launch {
-          val target = id.toLongOrNull() ?: error("شناسه نامعتبر")
-          vm.api.call(
-            "PATCH",
-            "/admin/conversations/$target",
-            obj("explore" to show, "badge" to badge),
-          )
+        vm.api.call(
+          "PATCH",
+          "/admin/conversations/$target",
+          obj("explore" to show, "badge" to badge),
+        )
+        vm.error = "تنظیمات اکسپلور با موفقیت ذخیره شد ✓"
+        selected = null
+        search()
       }
     }
 }
