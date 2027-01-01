@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -1179,37 +1181,97 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
       it?.let { u -> vm.setProfileAvatar(u) }
     }
+  if (editing) {
+    BackHandler { editing = false }
+    Column(
+      Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { editing = false }) { Text("→", style = MaterialTheme.typography.titleLarge) }
+        Column {
+          Text("ویرایش پروفایل", style = MaterialTheme.typography.headlineSmall)
+          Text("نام، آیدی و بیوی خودت را تغییر بده", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+      }
+      Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Avatar(vm, user.text("name"), user.optLong("avatar_id"), 104)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilledTonalButton(onClick = { picker.launch(arrayOf("image/*")) }, shape = RoundedCornerShape(20.dp)) { Text("تغییر عکس") }
+          OutlinedButton(onClick = { confirmDeletePhoto = true }, shape = RoundedCornerShape(20.dp)) { Text("حذف عکس") }
+        }
+      }
+      Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Field(name, { name = it }, "نام نمایشی")
+          Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+          Field(bio, { if (it.length <= 200) bio = it }, "بیو")
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+              Text("اجازه دریافت دعوت", style = MaterialTheme.typography.bodyLarge)
+              Text("دیگران بتوانند تو را به گروه و کانال دعوت کنند", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(invites, { invites = it }, colors = signalSwitchColors())
+          }
+        }
+      }
+      Button(
+        onClick = {
+          vm.launch {
+            vm.api.call("PATCH", "/me", obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio))
+            vm.me = vm.api.json("GET", "/me")
+            vm.error = "پروفایل با موفقیت ذخیره شد ✓"
+            editing = false
+          }
+        },
+        modifier = Modifier.fillMaxWidth().height(54.dp),
+        shape = RoundedCornerShape(27.dp),
+        colors = signalButtonColors(),
+      ) { Text("ذخیره تغییرات") }
+    }
+    if (confirmDeletePhoto)
+      ConfirmDialog(title = "حذف عکس پروفایل؟", text = "عکس پروفایل تو حذف می‌شود و حرف اول نامت نمایش داده می‌شود.", confirmLabel = "حذف عکس", onDismiss = { confirmDeletePhoto = false }) {
+        vm.launch { vm.api.call("DELETE", "/me/avatar"); vm.me = vm.api.json("GET", "/me") }
+      }
+    return
+  }
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
-    Column(
-      Modifier.fillMaxWidth(),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Avatar(vm, user.text("name"), user.optLong("avatar_id"), 96)
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(user.text("name"), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.width(6.dp))
-        Badge(user.text("badge"))
-      }
-      UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Text(
-        user.text("email"),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall,
-      )
-      if (user.text("bio").isNotBlank())
-        Text(user.text("bio"), style = MaterialTheme.typography.bodyMedium)
-      Row {
-        TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("تغییر عکس") }
-        TextButton(onClick = { confirmDeletePhoto = true }) { Text("حذف عکس") }
+    Surface(shape = RoundedCornerShape(32.dp), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+      Column(
+        Modifier.background(Brush.verticalGradient(listOf(SignalBlue.copy(alpha = 0.20f), MaterialTheme.colorScheme.surfaceVariant))).padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box(Modifier.clip(CircleShape).background(SignalBlue.copy(alpha = 0.25f)).padding(4.dp)) {
+          Avatar(vm, user.text("name"), user.optLong("avatar_id"), 112)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+          Text(user.text("name"), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+          if (user.text("badge").isNotBlank()) { Spacer(Modifier.width(7.dp)); Badge(user.text("badge")) }
+        }
+        if (user.text("username").isNotBlank())
+          Surface(shape = RoundedCornerShape(999.dp), color = SignalBlue.copy(alpha = 0.16f), modifier = Modifier.clickable {
+            val clipboard = cacheContext.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("username", "@" + user.text("username")))
+            vm.error = "آیدی کپی شد ✓"
+          }) {
+            Text("@" + user.text("username"), color = SignalBlue, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+          }
+        Text(user.text("email"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        if (user.text("bio").isNotBlank())
+          Text(user.text("bio"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilledTonalButton(onClick = { picker.launch(arrayOf("image/*")) }, shape = RoundedCornerShape(20.dp)) { Text("تغییر عکس") }
+          OutlinedButton(onClick = { confirmDeletePhoto = true }, shape = RoundedCornerShape(20.dp)) { Text("حذف عکس") }
+        }
       }
     }
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
       Column {
-        ProfileMenuRow("✏️", "ویرایش پروفایل", "نام، آیدی و بیو") { editing = !editing }
+        ProfileMenuRow("✏️", "ویرایش پروفایل", "نام، آیدی و بیو") { editing = true }
         HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
         ProfileMenuRow("🔐", "تغییر رمز عبور", "رمز فعلی و رمز تازه") { showPassword = true }
         if (vm.isAdmin) {
@@ -1218,42 +1280,17 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         }
       }
     }
-    if (editing) {
-    Field(name, { name = it }, "نام نمایشی")
-    Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
-    Field(bio, { if (it.length <= 200) bio = it }, "بیو")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Switch(invites, { invites = it }, colors = signalSwitchColors())
-      Spacer(Modifier.width(10.dp))
-      Text("اجازه دریافت دعوت")
-    }
-    Button(
-      onClick = {
-        vm.launch {
-          vm.api.call(
-            "PATCH",
-            "/me",
-            obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio),
-          )
-          vm.me = vm.api.json("GET", "/me")
-          vm.error = "پروفایل با موفقیت ذخیره شد ✓"
-          editing = false
-        }
-      },
-      modifier = Modifier.fillMaxWidth().height(52.dp),
-      shape = RoundedCornerShape(26.dp),
-      colors = signalButtonColors(),
-    ) {
-      Text("ذخیره تغییرات")
-    }
-    }
     Text(
       "دریافت بدون فایربیس با اتصال زنده و بررسی دوره‌ای انجام می‌شود. در حالت توقف اجباری یا محدودیت باتری، اعلان فوری تضمین نمی‌شود.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     // Appearance, like CCloud Android: system / light / dark, persisted.
-    Text("ظاهر برنامه", style = MaterialTheme.typography.titleMedium)
+    Text("تنظیمات برنامه", style = MaterialTheme.typography.titleMedium)
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("🎨  ظاهر برنامه", style = MaterialTheme.typography.bodyLarge)
+        Text("تم روشن، تیره یا هماهنگ با دستگاه", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       listOf("system" to "دستگاه", "light" to "روشن", "dark" to "تیره").forEach { (mode, label) ->
         FilterChip(
@@ -1262,6 +1299,8 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           label = { Text(label) },
           colors = signalChipColors(),
         )
+      }
+    }
       }
     }
     Text("حافظهٔ موقت", style = MaterialTheme.typography.titleMedium)
@@ -1275,7 +1314,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text("داده‌های موقت (کش)", style = MaterialTheme.typography.bodyLarge)
+          Text("🧹  داده‌های موقت (کش)", style = MaterialTheme.typography.bodyLarge)
           Text(
             "حجم فعلی: ${fileSizeLabel(cacheSize)}",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1292,12 +1331,16 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         }
       }
     }
-    OutlinedButton(
-      onClick = { confirmLogout = true },
-      modifier = Modifier.fillMaxWidth().height(52.dp),
-      shape = RoundedCornerShape(26.dp),
-    ) {
-      Text("خروج از حساب")
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth().clickable { confirmLogout = true }) {
+      Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("🚪", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+          Text("خروج از حساب", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
+          Text("برای ورود دوباره به ایمیل و رمز عبور نیاز داری", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
     }
   }
   if (showPassword)
@@ -1380,7 +1423,9 @@ fun ProfileMenuRow(icon: String, title: String, subtitle: String, onClick: () ->
     Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(icon, style = MaterialTheme.typography.titleLarge)
+    Surface(shape = CircleShape, color = SignalBlue.copy(alpha = 0.14f)) {
+      Text(icon, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+    }
     Spacer(Modifier.width(14.dp))
     Column(Modifier.weight(1f)) {
       Text(title, style = MaterialTheme.typography.bodyLarge)
