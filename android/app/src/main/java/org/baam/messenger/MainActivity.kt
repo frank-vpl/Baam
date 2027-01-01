@@ -169,6 +169,7 @@ fun Root(vm: MessengerViewModel, themeMode: String = "system", onTheme: (String)
         .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
     ) {
       if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = SignalBlue)
+      AudioMiniPlayer()
       val selected = vm.selected
       when {
         vm.me == null -> AuthScreen(vm)
@@ -1222,8 +1223,6 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           }
         }
       }
-      if (profileMessage.isNotEmpty())
-        Text(profileMessage, color = SignalBlue, style = MaterialTheme.typography.bodyMedium)
       if (profileError.isNotEmpty())
         Text(profileError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
       Button(
@@ -1233,8 +1232,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
             try {
               vm.api.call("PATCH", "/me", obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio))
               vm.me = vm.api.json("GET", "/me")
-              profileMessage = "پروفایل با موفقیت ذخیره شد ✓"
-              vm.error = profileMessage
+              android.widget.Toast.makeText(cacheContext, "پروفایل با موفقیت ذخیره شد ✓", android.widget.Toast.LENGTH_SHORT).show()
               editing = false
             } catch (e: Throwable) {
               profileError = "ذخیرهٔ پروفایل انجام نشد: " + (e.message ?: "خطا")
