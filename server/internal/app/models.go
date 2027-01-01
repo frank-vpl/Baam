@@ -49,6 +49,7 @@ type Conversation struct {
 	// Transient per-requester fields for the chat list / access UI.
 	MyPermissions string `gorm:"-" json:"my_permissions"`
 	UnreadCount   int64  `gorm:"-" json:"unread_count"`
+	MemberCount   int64  `gorm:"-" json:"member_count"`
 	LastMessage   any        `gorm:"-" json:"last_message,omitempty"`
 	PeerOnline    bool       `gorm:"-" json:"peer_online"`
 	PeerLastSeen  *time.Time `gorm:"-" json:"peer_last_seen_at,omitempty"`
