@@ -118,7 +118,7 @@ fun BadgePicker(value: String, onValue: (String) -> Unit) {
   Row(Modifier.horizontalScroll(rememberScrollState())) {
     listOf("" to "بدون تیک", "blue" to "آبی", "yellow" to "زرد", "pink" to "صورتی", "red" to "قرمز")
       .forEach { (key, title) ->
-        FilterChip(value == key, { onValue(key) }, label = { Text(title) }, colors = signalChipColors())
+        FilterChip(value == key, { onValue(key) }, label = { Text(title) }, leadingIcon = if (key.isNotBlank()) ({ Badge(key) }) else null, colors = signalChipColors())
       }
   }
 }
