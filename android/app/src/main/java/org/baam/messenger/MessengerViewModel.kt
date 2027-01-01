@@ -61,6 +61,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   var explore by mutableStateOf<List<JSONObject>>(emptyList())
   var contacts by mutableStateOf<List<JSONObject>>(emptyList())
   var searchResults by mutableStateOf<List<JSONObject>>(emptyList())
+  var searchUsers by mutableStateOf<List<JSONObject>>(emptyList())
+  var searchQuery by mutableStateOf("")
+  var exploreQuery by mutableStateOf("")
+  var exploreKind by mutableStateOf("all")
+  var contactsQuery by mutableStateOf("")
   var pins by mutableStateOf<List<JSONObject>>(emptyList())
   var error by mutableStateOf("")
   var busy by mutableStateOf(false)
@@ -1174,15 +1179,48 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     refreshMessages()
   }
 
-  fun search(q: String) = launch { searchResults = api.list("/search?q=" + Uri.encode(q)) }
+  /** Home search: public groups/channels AND people, both from the
+   * server database, partial/@/case-insensitive, scroll-paginated. */
+  fun search(q: String, more: Boolean = false) {
+    if (!more) {
+      searchQuery = q
+      pageEnded.remove("search")
+      pageEnded.remove("searchUsers")
+    }
+    if (searchQuery.isBlank()) return
+    launch {
+      if (!more || "search" !in pageEnded) {
+        val before =
+          if (more && searchResults.isNotEmpty())
+            "&before=${searchResults.lastOrNull()?.optLong("id") ?: 0}"
+          else ""
+        val next = api.list("/search?q=" + Uri.encode(searchQuery) + before)
+        searchResults =
+          if (more) (searchResults + next).distinctBy { it.optLong("id") } else next
+        if (next.size < 30) pageEnded.add("search")
+      }
+      if (!more || "searchUsers" !in pageEnded) {
+        val after =
+          if (more && searchUsers.isNotEmpty())
+            "&after=${searchUsers.lastOrNull()?.optLong("id") ?: 0}"
+          else ""
+        val next = api.list("/users/search?q=" + Uri.encode(searchQuery) + after)
+        searchUsers = if (more) (searchUsers + next).distinctBy { it.optLong("id") } else next
+        if (next.size < 30) pageEnded.add("searchUsers")
+      }
+    }
+  }
 
   fun loadExplore(more: Boolean = false) {
     if (!pageGate("explore", more)) return
     launch {
       try {
-        val path =
-          "/explore" +
-            (if (more && explore.isNotEmpty()) "?before=${explore.lastOrNull()?.optLong("id") ?: 0}" else "")
+        val params = mutableListOf<String>()
+        if (exploreQuery.isNotBlank()) params += "q=" + Uri.encode(exploreQuery)
+        if (exploreKind != "all") params += "kind=$exploreKind"
+        if (more && explore.isNotEmpty())
+          params += "before=${explore.lastOrNull()?.optLong("id") ?: 0}"
+        val path = "/explore" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
         val next = api.list(path)
         explore = if (more) (explore + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
         pageDone("explore", next.size)
@@ -1256,11 +1294,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (!pageGate("contacts", more)) return
     launch {
       try {
+        val params = mutableListOf<String>()
+        if (contactsQuery.isNotBlank()) params += "q=" + Uri.encode(contactsQuery)
+        if (more && contacts.isNotEmpty())
+          params += "after=${contacts.lastOrNull()?.optLong("id") ?: 0}"
         val next =
-          api.list(
-            "/contacts" +
-              (if (more && contacts.isNotEmpty()) "?after=${contacts.lastOrNull()?.optLong("id") ?: 0}" else "")
-          )
+          api.list("/contacts" + if (params.isEmpty()) "" else "?" + params.joinToString("&"))
         contacts = if (more) (contacts + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
         pageDone("contacts", next.size)
       } finally {
