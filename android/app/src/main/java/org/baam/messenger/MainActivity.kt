@@ -1002,6 +1002,15 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
   var invites by
     remember(user.optBoolean("allow_invites")) { mutableStateOf(user.optBoolean("allow_invites")) }
   var confirmLogout by remember { mutableStateOf(false) }
+  var confirmClearCache by remember { mutableStateOf(false) }
+  var cacheTick by remember { mutableIntStateOf(0) }
+  val cacheContext = androidx.compose.ui.platform.LocalContext.current
+  val cacheSize =
+    remember(cacheTick) {
+      fun dirSize(f: java.io.File?): Long =
+        f?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+      dirSize(cacheContext.cacheDir) + dirSize(cacheContext.externalCacheDir)
+    }
   var confirmDeletePhoto by remember { mutableStateOf(false) }
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
@@ -1085,6 +1094,34 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         )
       }
     }
+    Text("حافظهٔ موقت", style = MaterialTheme.typography.titleMedium)
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surfaceVariant,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text("داده‌های موقت (کش)", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "حجم فعلی: ${fileSizeLabel(cacheSize)}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Button(
+          onClick = { confirmClearCache = true },
+          enabled = cacheSize > 0,
+          shape = RoundedCornerShape(20.dp),
+          colors = signalButtonColors(),
+        ) {
+          Text("پاک‌سازی")
+        }
+      }
+    }
     OutlinedButton(
       onClick = { confirmLogout = true },
       modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -1101,6 +1138,24 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
       onDismiss = { confirmLogout = false },
     ) {
       vm.logout()
+    }
+  if (confirmClearCache)
+    ConfirmDialog(
+      title = "پاک‌سازی حافظهٔ موقت؟",
+      text =
+        "داده‌های موقت به حجم ${fileSizeLabel(cacheSize)} حذف می‌شوند. پیام‌ها و حساب تو حذف نمی‌شوند.",
+      confirmLabel = "پاک‌سازی",
+      onDismiss = { confirmClearCache = false },
+    ) {
+      vm.launch {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+          listOf(cacheContext.cacheDir, cacheContext.externalCacheDir).forEach { dir ->
+            dir?.listFiles()?.forEach { it.deleteRecursively() }
+          }
+        }
+        cacheTick++
+        vm.error = "حافظهٔ موقت پاک‌سازی شد ✓"
+      }
     }
   if (confirmDeletePhoto)
     ConfirmDialog(
