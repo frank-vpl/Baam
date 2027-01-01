@@ -25,7 +25,6 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "roles" to "نقش‌ها",
         "settings" to "محدودیت‌ها",
         "retention" to "پاک‌سازی",
-        "reports" to "گزارش‌ها",
         "explore" to "اکسپلور",
       )
       .filter { permissions.optBoolean("*") || permissions.optBoolean("admin.${it.first}") }
@@ -42,7 +41,6 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "roles" -> AdminRoles(vm)
         "settings" -> AdminSettings(vm)
         "retention" -> AdminRetention(vm)
-        "reports" -> AdminReports(vm)
         "explore" -> AdminExplore(vm)
       }
     }
@@ -268,7 +266,6 @@ private fun permissionLabel(k: String) =
     "admin.roles" to "مدیریت نقش‌ها",
     "admin.settings" to "تنظیم محدودیت‌ها",
     "admin.retention" to "پاک‌سازی محتوا",
-    "admin.reports" to "رسیدگی به گزارش‌ها",
     "admin.explore" to "مدیریت اکسپلور و تیک‌ها",
   )[k] ?: k
 
@@ -484,60 +481,6 @@ fun AdminRetention(vm: MessengerViewModel) {
           obj("days" to days.toInt(), "mode" to mode, "dry_run" to false),
         )
         preview = null
-      }
-    }
-  }
-}
-
-@Composable
-fun AdminReports(vm: MessengerViewModel) {
-  var reports by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-  var confirmReport by remember { mutableStateOf<JSONObject?>(null) }
-  fun load(more: Boolean = false) {
-    vm.launch {
-      val next =
-        vm.api.list(
-          "/admin/reports" +
-            if (more && reports.isNotEmpty()) "?before=${reports.lastOrNull()?.optLong("id") ?: 0}" else ""
-        )
-      reports = if (more) reports + next else next
-    }
-  }
-  LaunchedEffect(Unit) { load() }
-  LazyColumn(
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    items(reports, key = { it.optLong("id") }) { r ->
-      ElevatedCard {
-        Column(Modifier.padding(16.dp)) {
-          Text("${r.text("target_type")} #${r.optLong("target_id")}")
-          Text(r.text("reason"))
-          TextButton(onClick = { confirmReport = r }) {
-            Text(if (r.optBoolean("closed")) "بازکردن دوباره" else "رسیدگی شد")
-          }
-        }
-      }
-    }
-    item { TextButton(onClick = { load(true) }) { Text("بیشتر") } }
-  }
-  confirmReport?.let { r ->
-    ConfirmDialog(
-      title = if (r.optBoolean("closed")) "باز کردن دوبارهٔ گزارش؟" else "بستن گزارش؟",
-      text =
-        if (r.optBoolean("closed")) "این گزارش دوباره در فهرست رسیدگی قرار می‌گیرد."
-        else "این گزارش رسیدگی‌شده علامت می‌خورد.",
-      confirmLabel = if (r.optBoolean("closed")) "باز کردن" else "رسیدگی شد",
-      danger = false,
-      onDismiss = { confirmReport = null },
-    ) {
-      vm.launch {
-        vm.api.call(
-          "PATCH",
-          "/admin/reports/${r.optLong("id")}",
-          obj("closed" to !r.optBoolean("closed")),
-        )
-        load()
       }
     }
   }
