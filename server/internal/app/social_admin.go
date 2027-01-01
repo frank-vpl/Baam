@@ -368,7 +368,7 @@ func (a *App) editRole(w http.ResponseWriter, r *http.Request, u User) {
 		fail(403, "cannot grant permissions you do not have")
 	}
 	for k, v := range b.Limits {
-		if v < 0 || !contains([]string{"text", "caption", "image", "video", "voice", "music", "document", "avatar", "story_daily"}, k) {
+		if v < 0 || !contains([]string{"text", "caption", "image", "video", "voice", "music", "document", "avatar", "story_daily", "edit_group_hours", "edit_private_hours"}, k) {
 			fail(400, "invalid role limit")
 		}
 	}
