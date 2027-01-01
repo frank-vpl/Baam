@@ -950,12 +950,10 @@ fun MessageBubble(
                     reader.text("name").ifBlank { reader.text("username") },
                     style = MaterialTheme.typography.titleSmall,
                   )
-                  if (reader.text("username").isNotBlank())
-                    Text(
-                      "@" + reader.text("username"),
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                  UsernameText(
+                    reader.text("username"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
                 }
               }
             }
