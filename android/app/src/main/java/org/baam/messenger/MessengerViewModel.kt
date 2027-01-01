@@ -65,6 +65,11 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   private var socket: WebSocket? = null
   private var retry: Job? = null
   private var reconnectDelay = 1000L
+  // Generation guard: callbacks from a cancelled/old socket must never
+  // touch the state of the current one (that caused a reconnect loop where
+  // every operation flipped the header to "در حال اتصال…").
+  private var socketGeneration = 0
+  private var disconnectGrace: Job? = null
   private val pendingSends = mutableMapOf<Long, Pair<String, String>>()
   val userId: Long
     get() = me?.optJSONObject("user")?.optLong("id") ?: 0
@@ -154,8 +159,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   fun logout() = launch {
     runCatching { api.call("DELETE", "/devices/${api.store.device}") }
     runCatching { api.call("POST", "/auth/logout") }
+    socketGeneration++
     socket?.close(1000, "logout")
     retry?.cancel()
+    disconnectGrace?.cancel()
     api.store.token = ""
     me = null
     selected = null
@@ -568,6 +575,50 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     storyList = if (more) (storyList + next).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") } else next
   }
 
+  /**
+   * Story upload with the same progress row + real cancel as chat uploads.
+   * Cancelling aborts the transfer and deletes the partial (or finished but
+   * unattached) file on the server, so no story and no file are saved.
+   */
+  fun publishStory(uri: Uri, caption: String, audience: String, onDone: () -> Unit) = launch {
+    val type = api.context.contentResolver.getType(uri).orEmpty()
+    val kind = if (type.startsWith("video/")) "video" else "image"
+    val uploadId = UUID.randomUUID().toString()
+    uploads = uploads + UploadItem(uploadId, displayName(uri), kind, 0f)
+    val job = kotlinx.coroutines.currentCoroutineContext()[Job]
+    if (job != null) uploadJobs[uploadId] = job
+    var mediaId = 0L
+    try {
+      val media =
+        api.upload(uri, kind, "story", uploadId = uploadId) { progress ->
+          uploads = uploads.map { if (it.id == uploadId) it.copy(progress = progress) else it }
+        }
+      mediaId = media.optLong("id")
+      api.call(
+        "POST",
+        "/stories",
+        obj("media_id" to mediaId, "caption" to caption, "audience" to audience),
+      )
+      mediaId = 0 // attached to the story now; never delete it
+      storyList = api.list("/stories")
+      onDone()
+      error = "استوری منتشر شد"
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        runCatching { api.call("DELETE", "/media/by-upload/$uploadId") }
+        if (mediaId > 0) runCatching { api.call("DELETE", "/media/$mediaId") }
+      }
+      error = "آپلود استوری لغو شد؛ چیزی روی سرور ذخیره نشد"
+      throw e
+    } catch (e: Throwable) {
+      if (mediaId > 0) runCatching { api.call("DELETE", "/media/$mediaId") }
+      throw e
+    } finally {
+      uploads = uploads.filterNot { it.id == uploadId }
+      uploadJobs.remove(uploadId)
+    }
+  }
+
   fun loadContacts(more: Boolean = false) = launch {
     val next =
       api.list(
@@ -688,20 +739,25 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
   private fun connect() {
     retry?.cancel()
-    socket?.cancel()
     if (api.store.token.isEmpty()) return
+    val generation = ++socketGeneration
+    socket?.cancel()
     socket =
-      api.client.newWebSocket(
+      api.socketClient.newWebSocket(
         api.request("/socket").build(),
         object : WebSocketListener() {
           override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (generation != socketGeneration) return
             viewModelScope.launch {
+              if (generation != socketGeneration) return@launch
+              disconnectGrace?.cancel()
               connected = true
               reconnectDelay = 1000
             }
           }
 
           override fun onMessage(webSocket: WebSocket, text: String) {
+            if (generation != socketGeneration) return
             viewModelScope.launch {
               try {
                 val e = JSONObject(text)
@@ -743,6 +799,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
           }
 
           override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (generation != socketGeneration) return
             if (response?.code == 401)
               viewModelScope.launch {
                 api.store.token = ""
@@ -750,33 +807,40 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                 connected = false
                 retry?.cancel()
               }
-            else reconnect()
+            else reconnect(generation)
           }
 
           override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            reconnect()
+            if (generation != socketGeneration) return
+            reconnect(generation)
           }
         },
       )
   }
 
-  private fun reconnect() {
-    viewModelScope.launch {
-      connected = false
-      if (api.store.token.isNotEmpty()) {
-        retry?.cancel()
-        retry =
-          viewModelScope.launch {
-            delay(reconnectDelay)
-            reconnectDelay = (reconnectDelay * 2).coerceAtMost(30000)
-            connect()
-          }
+  private fun reconnect(generation: Int) {
+    if (generation != socketGeneration || api.store.token.isEmpty()) return
+    if (retry?.isActive == true) return // one reconnect path only
+    // Keep showing "متصل" through a brief drop that reconnects quickly;
+    // only surface "در حال اتصال…" if it stays down.
+    disconnectGrace?.cancel()
+    disconnectGrace =
+      viewModelScope.launch {
+        delay(4000)
+        connected = false
       }
-    }
+    retry =
+      viewModelScope.launch {
+        delay(reconnectDelay)
+        reconnectDelay = (reconnectDelay * 2).coerceAtMost(15000)
+        if (api.store.token.isNotEmpty()) connect()
+      }
   }
 
   override fun onCleared() {
+    socketGeneration++
     retry?.cancel()
+    disconnectGrace?.cancel()
     socket?.cancel()
     super.onCleared()
   }
