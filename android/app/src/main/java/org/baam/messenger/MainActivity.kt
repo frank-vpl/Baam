@@ -1280,7 +1280,11 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           }
         Text(user.text("email"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         if (user.text("bio").isNotBlank())
-          Text(user.text("bio"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+          Text(user.text("bio"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable {
+            val clipboard = cacheContext.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("bio", user.text("bio")))
+            vm.error = "بیو کپی شد ✓"
+          }.padding(vertical = 4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           FilledTonalButton(onClick = { picker.launch(arrayOf("image/*")) }, shape = RoundedCornerShape(20.dp)) { Text("تغییر عکس") }
           OutlinedButton(onClick = { confirmDeletePhoto = true }, shape = RoundedCornerShape(20.dp)) { Text("حذف عکس") }
