@@ -186,6 +186,62 @@ func (e *encryptedReader) Read(p []byte) (int, error) {
 	return done, nil
 }
 func (e *encryptedReader) Close() error { return e.f.Close() }
+
+// compressImageData caps the long edge and re-encodes at high quality so
+// story/attachment photos shrink a lot with no visible quality loss. It
+// returns the original bytes whenever re-encoding would not help, and for
+// formats that must stay untouched (animated GIF, alpha PNG).
+func compressImageData(data []byte, format string, maxDim int) ([]byte, string) {
+	if format == "gif" {
+		return data, ""
+	}
+	im, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data, ""
+	}
+	b := im.Bounds()
+	width, height := b.Dx(), b.Dy()
+	if width <= 0 || height <= 0 {
+		return data, ""
+	}
+	if hasAlpha(im) {
+		return data, ""
+	}
+	if width > maxDim || height > maxDim {
+		if width >= height {
+			height = height * maxDim / width
+			width = maxDim
+		} else {
+			width = width * maxDim / height
+			height = maxDim
+		}
+		if width < 1 {
+			width = 1
+		}
+		if height < 1 {
+			height = 1
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, width, height))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), im, b, draw.Over, nil)
+		im = dst
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, im, &jpeg.Options{Quality: 88}); err != nil {
+		return data, ""
+	}
+	if out.Len() >= len(data) {
+		return data, ""
+	}
+	return out.Bytes(), "image/jpeg"
+}
+
+func hasAlpha(im image.Image) bool {
+	if o, ok := im.(interface{ Opaque() bool }); ok {
+		return !o.Opaque()
+	}
+	return false
+}
+
 func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
 	select {
@@ -262,7 +318,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 		if int64(len(data)) > max {
 			fail(413, "image too large")
 		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
 			fail(400, "invalid image or too many pixels")
 		}
@@ -295,6 +351,17 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 			data = out.Bytes()
 			detected = "image/jpeg"
 			name = "avatar.jpg"
+		}
+		if kind == "image" {
+			maxDim := 2560
+			if purpose == "story" {
+				maxDim = 1920
+			}
+			if compressed, mimeType := compressImageData(data, format, maxDim); mimeType != "" {
+				data = compressed
+				detected = mimeType
+				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".jpg"
+			}
 		}
 		source = bytes.NewReader(data)
 	}
