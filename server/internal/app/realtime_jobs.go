@@ -87,6 +87,7 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	a.Hub.users[u.ID][c] = true
 	a.Hub.mu.Unlock()
+	a.touchPresence(u.ID)
 	defer func() {
 		cancel()
 		_ = conn.CloseNow()
@@ -113,6 +114,7 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User) {
 					return
 				}
 			case <-ticker.C:
+				a.touchPresence(u.ID)
 				var count int64
 				err := a.DB.Model(&Session{}).Where("id = ? AND expires_at > ?", tokenHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), time.Now()).Count(&count).Error
 				if err != nil || count == 0 {
