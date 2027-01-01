@@ -24,12 +24,20 @@ import org.json.JSONObject
 @Composable
 fun StoriesScreen(vm: MessengerViewModel) {
   var audience by remember { mutableStateOf("public") }
+  var storyFilter by remember { mutableStateOf("all") }
   var caption by remember { mutableStateOf("") }
   var viewerAuthor by remember { mutableStateOf<Int?>(null) }
   var deleteStory by remember { mutableStateOf<JSONObject?>(null) }
+  val contactIds = remember(vm.contacts) { vm.contacts.map { it.optLong("id") }.toSet() }
   val groups =
-    remember(vm.storyList) {
-      vm.storyList.groupBy { it.optLong("user_id") }.values.map { xs ->
+    remember(vm.storyList, storyFilter, contactIds) {
+      vm.storyList.filter { story ->
+        when (storyFilter) {
+          "public" -> story.text("audience") == "public"
+          "contacts" -> story.optLong("user_id") == vm.userId || story.optLong("user_id") in contactIds
+          else -> true
+        }
+      }.groupBy { it.optLong("user_id") }.values.map { xs ->
         xs.sortedBy { it.optLong("id") }
       }
     }
@@ -37,9 +45,20 @@ fun StoriesScreen(vm: MessengerViewModel) {
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) vm.publishStory(uri, caption, audience) { caption = "" }
     }
-  LaunchedEffect(Unit) { vm.loadStories() }
+  LaunchedEffect(Unit) { vm.loadStories(); vm.loadContacts() }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     Spacer(Modifier.height(8.dp))
+    Text("استوری‌ها", style = MaterialTheme.typography.headlineMedium)
+    Spacer(Modifier.height(10.dp))
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+      Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("all" to "همه", "public" to "عمومی", "contacts" to "فقط مخاطبان").forEach { (key, label) ->
+          Surface(shape = RoundedCornerShape(12.dp), color = if (storyFilter == key) MaterialTheme.colorScheme.surface else Color.Transparent, shadowElevation = if (storyFilter == key) 2.dp else 0.dp, modifier = Modifier.weight(1f).clickable { storyFilter = key }) {
+            Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = if (storyFilter == key) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal, color = if (storyFilter == key) SignalBlue else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 9.dp))
+          }
+        }
+      }
+    }
     LazyRow(
       contentPadding = PaddingValues(vertical = 8.dp),
       horizontalArrangement = Arrangement.spacedBy(16.dp),
