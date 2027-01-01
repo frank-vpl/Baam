@@ -77,6 +77,7 @@ type Conversation struct {
 	Pinned        bool       `gorm:"-" json:"pinned"`
 	PinnedAt      *time.Time `gorm:"-" json:"pinned_at,omitempty"`
 	Muted         bool       `gorm:"-" json:"muted"`
+	ReadID        uint64     `gorm:"-" json:"read_id"`
 	SoundMuted    bool       `gorm:"-" json:"sound_muted"`
 	// Deferred marks an ephemeral direct-chat view (id 0) that is not
 	// persisted yet; it becomes real on the first message sent through
