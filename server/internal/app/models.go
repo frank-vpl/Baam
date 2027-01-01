@@ -41,6 +41,7 @@ type Conversation struct {
 	AvatarID   *uint64   `json:"avatar_id"`
 	Badge      string    `gorm:"size:12" json:"badge"`
 	Explore    bool      `gorm:"index" json:"explore"`
+	AllowedReactions string `gorm:"type:text" json:"allowed_reactions"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	// CanPost is transient: whether the requesting user may post here
