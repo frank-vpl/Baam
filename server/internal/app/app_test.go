@@ -352,7 +352,7 @@ func TestWebSocketFanoutAndNotificationInbox(t *testing.T) {
 	}
 	var ns []Notification
 	_ = json.Unmarshal(h.call(h.two, "GET", "/notifications", nil, 200), &ns)
-	if len(ns) != 1 || ns[0].ConversationID != cid || ns[0].SenderID != h.users[0].ID {
+	if len(ns) != 1 || ns[0].ConversationID != cid || ns[0].SenderID != h.users[1].ID {
 		t.Fatal("missing durable notification")
 	}
 	var own []Notification
@@ -364,7 +364,7 @@ func TestWebSocketFanoutAndNotificationInbox(t *testing.T) {
 	h.call(h.one, "PUT", "/devices/device-1234", map[string]string{"token": "fcm-token-1234567890"}, 200)
 	h.call(h.two, "PUT", "/devices/device-1234", map[string]string{"token": "fcm-token-1234567890"}, 200)
 	var dev Device
-	if e := h.a.DB.First(&dev, "id = ?", "device-1234").Error; e != nil || dev.UserID != h.users[1].ID {
+	if e := h.a.DB.First(&dev, "id = ?", "device-1234").Error; e != nil || dev.UserID != h.users[2].ID {
 		t.Fatal("device token did not follow the signed-in account")
 	}
 }
