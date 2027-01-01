@@ -574,8 +574,15 @@ fun MessageBubble(
       heartScale.animateTo(0f, tween(200))
     }
   }
-  // Swipe-to-reply: drag towards the start edge, reply icon is revealed,
-  // haptic fires once the threshold is crossed, release sets the reply.
+  // Swipe-to-reply towards the end edge (left in RTL, right in LTR) so the
+  // bubble never leaves the screen; reply icon is revealed at the start
+  // edge, haptic fires once the threshold is crossed, release sets reply.
+  val swipeSign =
+    if (androidx.compose.ui.platform.LocalLayoutDirection.current ==
+      androidx.compose.ui.unit.LayoutDirection.Rtl
+    )
+      -1f
+    else 1f
   var dragX by remember(m.optLong("id")) { mutableFloatStateOf(0f) }
   var dragArmed by remember(m.optLong("id")) { mutableStateOf(false) }
   val thresholdPx = with(density) { 64.dp.toPx() }
@@ -599,7 +606,7 @@ fun MessageBubble(
       }
     Column(
       Modifier.fillMaxWidth()
-        .offset { IntOffset(dragX.roundToInt(), 0) }
+        .offset { IntOffset((swipeSign * dragX).roundToInt(), 0) }
         .pointerInput(m.optLong("id")) {
           detectHorizontalDragGestures(
             onDragEnd = {
@@ -615,7 +622,7 @@ fun MessageBubble(
               dragArmed = false
             },
           ) { change, amount ->
-            val next = (dragX + amount).coerceIn(0f, maxDragPx)
+            val next = (dragX + swipeSign * amount).coerceIn(0f, maxDragPx)
             if (next != dragX) change.consume()
             dragX = next
             val armed = dragX >= thresholdPx
