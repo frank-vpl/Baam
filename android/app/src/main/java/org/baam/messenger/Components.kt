@@ -135,7 +135,9 @@ private val monthNames =
 
 /** "2027-01-01T…" -> امروز / دیروز / ۱ ژانویهٔ ۲۰۲۷ */
 fun dateLabel(raw: String): String {
-  val date = runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() ?: return ""
+  // Convert the UTC server timestamp to the device timezone first.
+  val date = parseServerTime(raw)?.toLocalDate()
+    ?: runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() ?: return ""
   val today = LocalDate.now()
   return when (date) {
     today -> "امروز"
