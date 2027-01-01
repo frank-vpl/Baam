@@ -8,7 +8,7 @@ async function load(path) {
   const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   return import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'));
 }
-const { sortChats, makePendingChat, mergeServerChats, isDeletedChat, isForced, normalizeIdentity, lineDirection, toggleReaction, reactionSignature, unseenReactions, serverReactionCount, serverReactionSignature, clearServerReactions, isViewSeenEvent, applyViewSeenEvent, applyStoryViewEvent } = await load('src/chatLogic.ts');
+const { sortChats, makePendingChat, mergeServerChats, visibleChats, isEmptyPendingChat, isDeletedChat, isForced, normalizeIdentity, lineDirection, toggleReaction, reactionSignature, unseenReactions, serverReactionCount, serverReactionSignature, clearServerReactions, isViewSeenEvent, applyViewSeenEvent, applyStoryViewEvent } = await load('src/chatLogic.ts');
 const sound = await load('src/sound.ts');
 
 const msg = (id, at) => ({ id, conversation_id: 0, sender_id: 2, client_id: `c${id}`, kind: 'text', body: 'x', created_at: at });
@@ -236,4 +236,16 @@ test('realtime story views patch in place; sync never regresses counts', () => {
   const merged = mergeServerChats(local, server);
   assert.equal(merged[0].last_message.views, 9);
   assert.equal(merged[0].last_message.seen_count, 4);
+});
+
+test('pending direct chat is not a conversation until the first message', () => {
+  const pending = makePendingChat('@Negar', undefined, 999);
+  // Not in the visible list / count.
+  assert.deepEqual(visibleChats([pending, chat(1)]).map(c => c.id), [1]);
+  // Leaving it empty drops it; a draft, a message or a queued send keeps it.
+  assert.equal(isEmptyPendingChat(pending, {}, {}, new Set()), true);
+  assert.equal(isEmptyPendingChat(pending, { [pending.id]: 'سلام' }, {}, new Set()), false);
+  assert.equal(isEmptyPendingChat(pending, {}, { [pending.id]: [{}] }, new Set()), false);
+  assert.equal(isEmptyPendingChat(pending, {}, {}, new Set([pending.id])), false);
+  assert.equal(isEmptyPendingChat(chat(1), {}, {}, new Set()), false);
 });
