@@ -38,7 +38,10 @@ func (h *Hub) Emit(uid uint64, v any) {
 		select {
 		case c.send <- b:
 		default:
-			c.cancel()
+			// Queue full: drop this event instead of killing the socket.
+			// The client resyncs lists on the next event/ready, while a
+			// cancelled connection made the app flap to "connecting"
+			// during ordinary operations and uploads.
 		}
 	}
 }
@@ -79,7 +82,7 @@ func (a *App) socket(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	conn.SetReadLimit(4096)
 	ctx, cancel := context.WithCancel(r.Context())
-	c := &socketClient{conn: conn, send: make(chan []byte, 64), ctx: ctx, cancel: cancel}
+	c := &socketClient{conn: conn, send: make(chan []byte, 256), ctx: ctx, cancel: cancel}
 	a.Hub.mu.Lock()
 	if a.Hub.users[u.ID] == nil {
 		a.Hub.users[u.ID] = map[*socketClient]bool{}
