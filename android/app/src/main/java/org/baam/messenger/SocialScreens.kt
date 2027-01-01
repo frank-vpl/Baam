@@ -876,6 +876,17 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
               Text(if (blocked) "رفع مسدودی کاربر" else "مسدود کردن کاربر")
             }
             OutlinedButton(
+              onClick = { clearConfirm = true },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(26.dp),
+            ) { Text("پاک کردن تاریخچه برای من") }
+            OutlinedButton(
+              onClick = { deleteSelfConfirm = true },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(26.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("حذف گفتگو برای من") }
+            OutlinedButton(
               onClick = { reportConfirm = true },
               modifier = Modifier.fillMaxWidth().height(52.dp),
               shape = RoundedCornerShape(26.dp),
