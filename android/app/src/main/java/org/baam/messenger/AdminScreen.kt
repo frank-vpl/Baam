@@ -855,15 +855,20 @@ fun AdminReports(vm: MessengerViewModel) {
   var end by remember { mutableStateOf(false) }
   var loading by remember { mutableStateOf(false) }
   var confirmAll by remember { mutableStateOf<String?>(null) }
+  var confirmDelete by remember { mutableStateOf<JSONObject?>(null) }
+  var confirmClear by remember { mutableStateOf(false) }
   fun load(reset: Boolean = false) {
     if (loading || (end && !reset)) return
     loading = true
     vm.launch {
-      val before = if (reset) 0 else reports.lastOrNull()?.optLong("id") ?: 0
-      val page = vm.api.list("/admin/reports?limit=30" + if (before > 0) "&before=$before" else "")
-      reports = if (reset) page else reports + page
-      end = page.size < 30
-      loading = false
+      try {
+        val before = if (reset) 0 else reports.lastOrNull()?.optLong("id") ?: 0
+        val page = vm.api.list("/admin/reports?limit=30" + if (before > 0) "&before=$before" else "")
+        reports = if (reset) page else reports + page
+        end = page.size < 30
+      } finally {
+        loading = false
+      }
     }
   }
   LaunchedEffect(Unit) { load(true) }
@@ -880,6 +885,11 @@ fun AdminReports(vm: MessengerViewModel) {
         Text("تأیید همه")
       }
       OutlinedButton(onClick = { confirmAll = "rejected" }, enabled = pending.isNotEmpty()) { Text("رد همه") }
+      OutlinedButton(
+        onClick = { confirmClear = true },
+        enabled = reports.isNotEmpty(),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+      ) { Text("پاکسازی همه") }
     }
     val state = rememberLazyListState()
     LaunchedEffect(state) {
@@ -905,8 +915,8 @@ fun AdminReports(vm: MessengerViewModel) {
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!rep.optBoolean("closed"))
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              if (!rep.optBoolean("closed")) {
                 Button(
                   onClick = {
                     vm.launch {
@@ -927,6 +937,11 @@ fun AdminReports(vm: MessengerViewModel) {
                   },
                 ) { Text("رد") }
               }
+              OutlinedButton(
+                onClick = { confirmDelete = rep },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              ) { Text("حذف گزارش") }
+            }
           }
         }
       }
@@ -949,4 +964,31 @@ fun AdminReports(vm: MessengerViewModel) {
       }
     }
   }
+  confirmDelete?.let { rep ->
+    ConfirmDialog(
+      title = "حذف این گزارش؟",
+      text = "این گزارش برای همیشه حذف می‌شود؛ روی پیام یا کاربر گزارش‌شده اقدامی انجام نمی‌شود.",
+      confirmLabel = "حذف گزارش",
+      onDismiss = { confirmDelete = null },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/admin/reports/${rep.optLong("id")}")
+        vm.error = "گزارش حذف شد ✓"
+        load(true)
+      }
+    }
+  }
+  if (confirmClear)
+    ConfirmDialog(
+      title = "پاکسازی همهٔ گزارش‌ها؟",
+      text = "همهٔ گزارش‌ها (در انتظار و بسته‌شده) برای همیشه حذف می‌شوند؛ روی پیام‌ها و کاربران گزارش‌شده اقدامی انجام نمی‌شود.",
+      confirmLabel = "پاکسازی همه",
+      onDismiss = { confirmClear = false },
+    ) {
+      vm.launch {
+        vm.api.call("DELETE", "/admin/reports")
+        vm.error = "همهٔ گزارش‌ها پاک‌سازی شدند ✓"
+        load(true)
+      }
+    }
 }
