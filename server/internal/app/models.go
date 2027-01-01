@@ -14,7 +14,9 @@ type User struct {
 	Bio          string    `gorm:"size:200" json:"bio"`
 	Banned       bool      `json:"banned"`
 	AllowInvites bool      `json:"allow_invites"`
-	CreatedAt    time.Time `json:"created_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
+	Online       bool       `gorm:"-" json:"online"`
 }
 type Role struct {
 	ID          uint64 `json:"id"`
@@ -47,7 +49,9 @@ type Conversation struct {
 	// Transient per-requester fields for the chat list / access UI.
 	MyPermissions string `gorm:"-" json:"my_permissions"`
 	UnreadCount   int64  `gorm:"-" json:"unread_count"`
-	LastMessage   any    `gorm:"-" json:"last_message,omitempty"`
+	LastMessage   any        `gorm:"-" json:"last_message,omitempty"`
+	PeerOnline    bool       `gorm:"-" json:"peer_online"`
+	PeerLastSeen  *time.Time `gorm:"-" json:"peer_last_seen_at,omitempty"`
 }
 type Member struct {
 	ConversationID uint64    `gorm:"primaryKey" json:"conversation_id"`
