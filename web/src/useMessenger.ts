@@ -3,14 +3,14 @@ import { ApiError, defaultServer, request } from './api';
 import { clearAccount, read, write } from './db';
 import { initialDemo } from './demo';
 import type { Chat, LastReaction, Limits, Message, Pending, Session, Snapshot, Story, User } from './types';
-import { applyStoryViewEvent, applyViewSeenEvent, clearServerReactions, isViewSeenEvent, latestReaction, isDeletedChat, makePendingChat, mergeServerChats, normalizeIdentity, reactionSignature, serverReactionCount, serverReactionSignature, sortChats, toggleReaction, unseenReactions, type CountEvent } from './chatLogic';
+import { applyStoryViewEvent, applyViewSeenEvent, clearServerReactions, isViewSeenEvent, latestReaction, isDeletedChat, isEmptyPendingChat, makePendingChat, mergeServerChats, normalizeIdentity, reactionSignature, serverReactionCount, serverReactionSignature, sortChats, toggleReaction, unseenReactions, type CountEvent } from './chatLogic';
 import { bannedNoticeBilingual, clearChatBanned, isBanEvent, isBannedChat, isBannedError, markChatBanned } from './bans';
 
 export const accountKey=(s:Session|null)=>s?`${s.server}|${s.user.id}|`:'demo|';
 export function useMessenger(session:Session|null,notice:(message:string)=>void) {
   const key=accountKey(session), live=!!session;
   const [data,setData]=useState<Snapshot>(()=>session?{chats:[],messages:{},contacts:[],stories:[],user:session.user,drafts:{}}:defaultServer?{chats:[],messages:{},contacts:[],stories:[],user:{id:0,name:'بام',username:'baam'},drafts:{}}:initialDemo());
-  const [selected,setSelected]=useState<number|null>(session||defaultServer?null:11);
+  const [selected,setSelectedState]=useState<number|null>(session||defaultServer?null:11);
   const [outbox,setOutbox]=useState<Pending[]>([]);
   const [status,setStatus]=useState<'demo'|'syncing'|'online'|'offline'>(live?'syncing':'demo');
   const [hydrated,setHydrated]=useState(false);
@@ -39,6 +39,15 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
     return operation;
   }
   ref.current=data; current.current=selected;box.current=outbox;
+  function setSelected(id:number|null){
+    const previous=current.current;
+    if(previous!==null&&previous!==id){
+      const chat=ref.current.chats.find(c=>c.id===previous);
+      if(chat&&isEmptyPendingChat(chat,ref.current.drafts,ref.current.messages,new Set(box.current.map(p=>p.chat_id))))
+        setData(d=>({...d,chats:d.chats.filter(c=>c.id!==previous)}));
+    }
+    setSelectedState(id);
+  }
   const call=useCallback(<T,>(path:string,method='GET',body?:unknown)=>{
     if(!session)throw new Error('Demo mode');
     return request<T>(session,path,method,body,controller.current.signal);
@@ -88,7 +97,7 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
       const deleted=chatId>0?{...d.deleted,[chatId]:{last:chat?.last_message?.id??d.deleted?.[chatId]?.last??0,hard:hard||d.deleted?.[chatId]?.hard}}:d.deleted;
       return {...d,chats:d.chats.filter(c=>c.id!==chatId),messages,drafts,deleted};
     });
-    setSelected(currentSelected=>currentSelected===chatId?null:currentSelected);
+    setSelectedState(currentSelected=>currentSelected===chatId?null:currentSelected);
     void updateQueue(xs=>xs.filter(p=>p.chat_id!==chatId));
   },[key]);
   const fetchMessages=useCallback(async(cid:number,older=false)=>{
