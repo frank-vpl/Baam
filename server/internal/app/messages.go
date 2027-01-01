@@ -45,7 +45,13 @@ func (a *App) messageView(m Message, u User) map[string]any {
 	for _, reader := range readers {
 		seenBy = append(seenBy, publicUser(reader))
 	}
+	var viewCount int64
+	check(a.DB.Model(&MessageView{}).Where("message_id = ?", m.ID).Count(&viewCount).Error)
+	view["views"] = viewCount
 	view["seen_count"] = len(seenBy)
+	if len(seenBy) > 50 {
+		seenBy = seenBy[:50]
+	}
 	view["seen_by"] = seenBy
 	if m.Deleted {
 		return view
@@ -88,8 +94,8 @@ func (a *App) messageView(m Message, u User) map[string]any {
 	return view
 }
 func (a *App) messages(w http.ResponseWriter, r *http.Request, u User) {
-	c, _ := a.member(u, id(r))
-	q := a.DB.Where("conversation_id = ? AND id NOT IN (?)", c.ID, a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID))
+	c, mem := a.member(u, id(r))
+	q := a.DB.Where("conversation_id = ? AND deleted = ? AND id > ? AND id NOT IN (?)", c.ID, false, mem.ClearedUpTo, a.DB.Model(&Hidden{}).Select("message_id").Where("user_id = ?", u.ID))
 	before, after := cursor(r, "before"), cursor(r, "after")
 	if before > 0 && after > 0 {
 		fail(400, "use before or after, not both")
@@ -104,6 +110,14 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	var ms []Message
 	check(q.Limit(limit(r)).Find(&ms).Error)
+	if c.Kind == "channel" {
+		// Channel post views: one per viewer, sender excluded.
+		for _, m := range ms {
+			if m.SenderID != u.ID {
+				_ = a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&MessageView{MessageID: m.ID, UserID: u.ID}).Error
+			}
+		}
+	}
 	out := []any{}
 	for _, m := range ms {
 		out = append(out, a.messageView(m, u))
@@ -264,6 +278,7 @@ func (a *App) sendMessage(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		check(err)
 	}
+	_ = a.DB.Model(&Member{}).Where("conversation_id = ?", c.ID).Update("hidden_chat", false).Error
 	a.broadcast(c.ID, "message.created", map[string]any{"conversation_id": c.ID, "message_id": m.ID})
 	respond(w, 201, a.messageView(m, u))
 }
@@ -274,9 +289,24 @@ func (a *App) editMessage(w http.ResponseWriter, r *http.Request, u User) {
 		fail(403, "message cannot be edited")
 	}
 	a.require(u, "chat.send")
+	c, mem := a.member(u, m.ConversationID)
+	l := a.limitsFor(u)
+	// Edit window: private 24h, group/channel 48h for normal users
+	// (admin-configurable per role; 0 = unlimited). Group/channel
+	// owner and admins are not window-limited. Delete is always allowed.
+	hours := l.EditPrivateHours
+	if c.Kind != "direct" {
+		hours = l.EditGroupHours
+		p := perms(mem.Permissions)
+		if c.OwnerID == u.ID || p["delete_messages"] || p["manage_admins"] || p["edit_info"] {
+			hours = 0
+		}
+	}
+	if hours > 0 && time.Since(m.CreatedAt) > time.Duration(hours)*time.Hour {
+		fail(403, "edit window expired")
+	}
 	var b struct{ Body, Caption string }
 	decode(r, &b)
-	l := a.limitsFor(u)
 	if utf8.RuneCountInString(b.Body) > l.Text || utf8.RuneCountInString(b.Caption) > l.Caption || (m.Kind == "text" && strings.TrimSpace(b.Body) == "") {
 		fail(400, "invalid text length")
 	}
@@ -306,14 +336,16 @@ func (a *App) deleteMessage(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		a.chatPermission(u, c, member, "delete_messages")
 	}
+	// Fully removed, no tombstone: row, attachments, reactions, pins,
+	// poll/votes, notifications, views and reply references all go.
+	var mediaIDs []uint64
+	_ = a.DB.Model(&Attachment{}).Where("message_id = ?", m.ID).Pluck("media_id", &mediaIDs).Error
 	check(a.DB.Transaction(func(tx *gorm.DB) error {
-		if e := tx.Model(&m).Updates(map[string]any{"deleted": true, "body": "", "caption": ""}).Error; e != nil {
+		if e := purgeMessage(tx, m.ID); e != nil {
 			return e
 		}
-		for _, model := range []any{&Attachment{}, &Pin{}, &Reaction{}, &Poll{}, &Vote{}, &Notification{}} {
-			if e := tx.Delete(model, "message_id = ?", m.ID).Error; e != nil {
-				return e
-			}
+		if len(mediaIDs) > 0 {
+			return tx.Model(&Media{}).Where("id IN (?)", mediaIDs).Update("removed", true).Error
 		}
 		return nil
 	}))
@@ -415,7 +447,7 @@ func (a *App) markRead(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, map[string]bool{"ok": true})
 }
 func purgeMessage(tx *gorm.DB, mid uint64) error {
-	for _, m := range []any{&Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Poll{}, &Vote{}, &Notification{}} {
+	for _, m := range []any{&Attachment{}, &Hidden{}, &Pin{}, &Reaction{}, &Poll{}, &Vote{}, &Notification{}, &MessageView{}} {
 		if e := tx.Delete(m, "message_id = ?", mid).Error; e != nil {
 			return e
 		}
@@ -427,4 +459,20 @@ func purgeMessage(tx *gorm.DB, mid uint64) error {
 		return e
 	}
 	return tx.Delete(&Message{}, mid).Error
+}
+
+// seenBy lists readers of a message with cursor pagination (after=user id).
+func (a *App) seenBy(w http.ResponseWriter, r *http.Request, u User) {
+	m := a.messageFor(u, id(r))
+	q := a.DB.Where("id IN (?) AND id <> ?", a.DB.Model(&Member{}).Select("user_id").Where("conversation_id = ? AND read_id >= ?", m.ConversationID, m.ID), m.SenderID).Order("id ASC").Limit(limit(r))
+	if v := cursor(r, "after"); v > 0 {
+		q = q.Where("id > ?", v)
+	}
+	var readers []User
+	check(q.Find(&readers).Error)
+	out := []any{}
+	for _, reader := range readers {
+		out = append(out, publicUser(reader))
+	}
+	respond(w, 200, out)
 }
