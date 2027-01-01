@@ -1,10 +1,10 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { AlertCircle, BarChart3, CheckCheck, Clock3, Copy, Ellipsis, Eye, Forward, MapPin, Pencil, Pin, Reply, Trash2 } from 'lucide-react';
-import type { Message } from './types';
+import type { Message, User } from './types';
 import { Avatar, Badge, IconButton, Landscape, MediaView, time, useText } from './ui';
 import { lineDirection } from './chatLogic';
 import { SWIPE_REPLY_THRESHOLD, shouldSwipeReply, swipeAxis, swipeReplyOffset } from './swipeReply';
-export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onReaction,onReactionViewers,onVote,onExpand,onRetry,onDiscard}:{message:Message;mine:boolean;group:boolean;quoted?:Message;onJump?:(id:number)=>void;onAction:(action:string,m:Message)=>void;onReaction:(m:Message,emoji:string)=>void;onReactionViewers?:(m:Message)=>void;onVote:(m:Message,choice:number)=>void;onExpand:(url:string)=>void;onRetry:()=>void;onDiscard:()=>void}) {
+export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onReaction,onReactionViewers,onSender,onVote,onExpand,onRetry,onDiscard}:{message:Message;mine:boolean;group:boolean;quoted?:Message;onJump?:(id:number)=>void;onAction:(action:string,m:Message)=>void;onReaction:(m:Message,emoji:string)=>void;onReactionViewers?:(m:Message)=>void;onSender?:(u:User)=>void;onVote:(m:Message,choice:number)=>void;onExpand:(url:string)=>void;onRetry:()=>void;onDiscard:()=>void}) {
   const t=useText(),[menu,setMenu]=useState(false);
   const pending=!!msg.status;
   // Swipe-to-reply: my right-side messages swipe LEFT, everyone else's
@@ -62,7 +62,7 @@ export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onR
   // regardless of which side the bubble itself sits on.
   function lines(text:string){return text.split('\n').map((line,i)=><span key={i} className="message-line" dir={lineDirection(line)}>{line?links(line):'\u00a0'}</span>);}
   return <div className={`message-row ${mine?'mine':'other'} ${group?'group-message':''} ${pending?'pending':''}`} id={`message-${msg.id}`}>
-    {group&&!mine&&<Avatar name={msg.sender?.name??'B'} id={msg.sender_id} size={29} avatar={msg.sender?.avatar_id}/>}
+    {group&&!mine&&(msg.sender&&onSender?<button type="button" className="sender-avatar-button" aria-label={t(`پروفایل ${msg.sender.name}`,`${msg.sender.name} profile`)} onClick={()=>onSender(msg.sender!)}><Avatar name={msg.sender.name} id={msg.sender_id} size={29} avatar={msg.sender.avatar_id}/></button>:<Avatar name={msg.sender?.name??'B'} id={msg.sender_id} size={29} avatar={msg.sender?.avatar_id}/>)}
     <div className={`message-bubble ${msg.kind==='landscape'?'photo-bubble':''} ${swiping?'is-swiping':''} ${swipeProgress>=1?'swipe-armed':''}`}
       style={{transform:swipeOffset?`translateX(${swipeOffset}px)`:undefined,transition:swiping?'none':'transform .18s ease'}}
       onPointerDown={swipeDown} onPointerMove={swipeMove}
@@ -71,7 +71,7 @@ export function MessageBubble({message:msg,mine,group,quoted,onJump,onAction,onR
       onDragStart={e=>{if(canSwipe)e.preventDefault();}}
       onDoubleClick={()=>{if(!pending&&Date.now()>=suppressClickUntil.current)emoji('❤');}}>
       {swipeOffset!==0&&<span className={`swipe-reply-icon ${mine?'swipe-icon-mine':'swipe-icon-other'}`} aria-hidden="true" style={{opacity:swipeProgress,transform:`translateY(-50%) scale(${.6+.4*swipeProgress})`}}><Reply size={18}/></span>}
-      {group&&!mine&&<div className="sender-name">{msg.sender?.name??t('کاربر بام','Baam user')}{msg.sender?.badge&&<Badge color={msg.sender.badge}/>}</div>}
+      {group&&!mine&&<div className="sender-name">{msg.sender&&onSender?<button type="button" className="sender-name-button" onClick={()=>onSender(msg.sender!)}>{msg.sender.name}</button>:(msg.sender?.name??t('کاربر بام','Baam user'))}{msg.sender?.badge&&<Badge color={msg.sender.badge}/>}</div>}
       {msg.forward_id&&<div className="message-context"><Forward size={14}/>{t('پیام هدایت‌شده','Forwarded message')}</div>}
       {msg.reply_id&&(()=>{const q=quoted??msg.reply;const snippet=q?(q.deleted?t('این پیام حذف شده است','This message was deleted'):q.body||q.caption||q.poll?.question||({image:'📷 '+t('تصویر','Photo'),landscape:'📷 '+t('تصویر','Photo'),video:'🎬 '+t('ویدیو','Video'),voice:'🎙 '+t('پیام صوتی','Voice message'),music:'🎵 '+t('موسیقی','Music'),document:'📎 '+(q.media?.[0]?.name??t('فایل','File')),location:'📍 '+t('موقعیت مکانی','Location'),poll:'📊 '+t('نظرسنجی','Poll')}[q.kind]??t('پیوست','Attachment'))):'…';
         return <button type="button" className="message-reply" aria-label={t('رفتن به پیام پاسخ‌داده‌شده','Jump to the replied-to message')} onClick={()=>onJump?onJump(msg.reply_id!):document.getElementById(`message-${msg.reply_id}`)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'})}>

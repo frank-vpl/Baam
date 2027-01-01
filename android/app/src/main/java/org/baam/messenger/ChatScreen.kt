@@ -779,6 +779,7 @@ fun MessageBubble(
   val density = LocalDensity.current
   var heartTick by remember(m.optLong("id")) { mutableIntStateOf(0) }
   var showSeenBy by remember(m.optLong("id")) { mutableStateOf(false) }
+  var senderProfile by remember(m.optLong("id")) { mutableStateOf<JSONObject?>(null) }
   var seenReaders by remember(m.optLong("id")) {
     mutableStateOf(m.optJSONArray("seen_by")?.objects().orEmpty())
   }
@@ -889,7 +890,12 @@ fun MessageBubble(
             ) {
               val sender = m.optJSONObject("sender")
               if (!mine && sender != null)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  modifier = Modifier.clickable { senderProfile = sender },
+                ) {
+                  Avatar(vm, sender.text("name"), sender.optLong("avatar_id"), 24)
                   Text(
                     sender.text("name"),
                     style = MaterialTheme.typography.labelLarge,
@@ -1143,6 +1149,7 @@ fun MessageBubble(
       }
     }
   }
+  senderProfile?.let { user -> UserProfileDialog(vm, user) { senderProfile = null } }
   if (showSeenBy)
     AlertDialog(
       onDismissRequest = { showSeenBy = false },
