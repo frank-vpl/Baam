@@ -36,6 +36,10 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
   useEffect(()=>{
     setReply(null);setEdit(null);setMessageQuery('');setChatSearch(false);setMenu(false);nearBottom.current=true;
   },[chat?.id]);
+  // Leaving a conversation (switching chat, going back on mobile, or opening
+  // another tab) must stop any playing video/voice/music: on mobile the panel
+  // is only hidden with CSS, so media would otherwise keep playing.
+  useEffect(()=>()=>{document.querySelectorAll('audio,video').forEach(el=>{const media=el as HTMLMediaElement;if(!media.paused)media.pause();});},[chat?.id,view,mobileChat]);
   useEffect(()=>{
     if(previousChat.current!==chat?.id || nearBottom.current){bottom.current?.scrollIntoView({behavior:previousChat.current===chat?.id&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant',block:'end'});}
     previousChat.current=chat?.id??null;
