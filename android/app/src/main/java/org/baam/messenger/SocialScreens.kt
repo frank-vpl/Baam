@@ -144,6 +144,15 @@ fun StoriesScreen(vm: MessengerViewModel) {
 fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   val c = vm.selected ?: return
   val cid = c.optLong("id")
+  val kind = c.text("kind")
+  val direct = kind == "direct"
+  val isOwner = vm.userId > 0 && c.optLong("owner_id") == vm.userId
+  val myPerms =
+    remember(cid, c.text("my_permissions")) {
+      runCatching { JSONObject(c.text("my_permissions").ifBlank { "{}" }) }
+        .getOrDefault(JSONObject())
+    }
+  fun allowed(perm: String) = isOwner || myPerms.optBoolean(perm)
   var title by remember(cid) { mutableStateOf(c.text("title")) }
   var slug by remember(cid) { mutableStateOf(c.text("slug")) }
   var public by remember(cid) { mutableStateOf(c.text("visibility") == "public") }
@@ -153,7 +162,11 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   var deleteConfirm by remember { mutableStateOf(false) }
   var leaveConfirm by remember { mutableStateOf(false) }
   var deletePhotoConfirm by remember { mutableStateOf(false) }
+  var blockConfirm by remember { mutableStateOf(false) }
+  var reportConfirm by remember { mutableStateOf(false) }
+  var blocked by remember { mutableStateOf(false) }
   var muted by remember { mutableStateOf(false) }
+  val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
   val picker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null)
@@ -168,21 +181,92 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       members = vm.api.list("/conversations/$cid/members")
       val mine = vm.api.json("GET", "/conversations/$cid")
       muted = mine.optJSONObject("member")?.optBoolean("muted") ?: false
+      if (direct) {
+        val peerId =
+          members.firstOrNull { (it.optJSONObject("user")?.optLong("id") ?: 0) != vm.userId }
+            ?.optJSONObject("user")?.optLong("id") ?: 0
+        blocked =
+          vm.api.list("/blocks").any {
+            it.optLong("UserID") == peerId || it.optLong("user_id") == peerId
+          }
+      }
     }
   }
+  val peer =
+    members.firstOrNull { (it.optJSONObject("user")?.optLong("id") ?: 0) != vm.userId }
+      ?.optJSONObject("user")
   Column(Modifier.fillMaxSize()) {
-    Header("اطلاعات گفتگو", onBack)
+    Header(if (direct) "اطلاعات کاربر" else "اطلاعات گفتگو", onBack)
     LazyColumn(
       contentPadding = PaddingValues(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       item {
-        Avatar(vm, c.text("title"), c.optLong("avatar_id"), 80)
-        Text("شناسه: $cid", style = MaterialTheme.typography.labelSmall)
+        // Hero card
+        Surface(
+          shape = RoundedCornerShape(28.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Avatar(
+              vm,
+              if (direct) peer?.text("name").orEmpty().ifBlank { c.text("title") } else c.text("title"),
+              if (direct) peer?.optLong("avatar_id") ?: c.optLong("avatar_id") else c.optLong("avatar_id"),
+              96,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                if (direct) peer?.text("name").orEmpty().ifBlank { c.text("title") } else c.text("title"),
+                style = MaterialTheme.typography.headlineSmall,
+              )
+              Badge(if (direct) peer?.text("badge").orEmpty() else c.text("badge"))
+            }
+            Text(
+              when {
+                direct && peer != null -> "@${peer.text("username")}"
+                c.text("slug").isNotBlank() -> "@${c.text("slug")}"
+                else -> if (kind == "channel") "کانال" else "گروه"
+              },
+              color = SignalBlue,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            if (direct) {
+              Text(
+                peer?.text("bio").orEmpty().ifBlank { "بیویی ثبت نشده است." },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          }
+        }
       }
-      if (c.text("kind") != "direct") {
+      if (direct && peer != null) {
+        item {
+          Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+              InfoRow("آیدی", "@${peer.text("username")}") {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.text("username")))
+                vm.error = "آیدی کپی شد"
+              }
+              InfoRow("شناسهٔ کاربری", peer.optLong("id").toString())
+              if (peer.text("bio").isNotBlank()) InfoRow("بیو", peer.text("bio"))
+            }
+          }
+        }
+      }
+      if (!direct && allowed("edit_info")) {
         item {
           Field(title, { title = it }, "عنوان")
+          Spacer(Modifier.height(10.dp))
           Field(slug, { slug = it }, "آیدی عمومی", error = rememberAvailability(vm, "conversation", slug, current = c.text("slug")))
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(public, { public = it }, colors = signalSwitchColors())
@@ -202,7 +286,9 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                     ),
                   )
               }
-            }
+            },
+            shape = RoundedCornerShape(22.dp),
+            colors = signalButtonColors(),
           ) {
             Text("ذخیره اطلاعات")
           }
@@ -211,6 +297,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
             TextButton(onClick = { deletePhotoConfirm = true }) { Text("حذف عکس") }
           }
         }
+      }
+      if (!direct && allowed("invite")) {
         item {
           Field(identity, { identity = it }, "دعوت با ایمیل یا آیدی")
           TextButton(
@@ -226,51 +314,120 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         }
       }
       item {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Switch(
-            muted,
-            { v ->
-              vm.launch {
-                vm.api.call("PATCH", "/conversations/$cid/members/${vm.userId}", obj("muted" to v))
-                muted = v
-              }
-            },
-            colors = signalSwitchColors(),
-          )
-          Text("بی‌صدا کردن اعلان این گفتگو")
-        }
-        Text("اعضا و مدیران", style = MaterialTheme.typography.titleMedium)
-      }
-      items(members, key = { it.optJSONObject("user")?.optLong("id") ?: 0 }) { entry ->
-        val user = entry.optJSONObject("user") ?: JSONObject()
-        ListItem(
-          headlineContent = { Text(user.text("name")) },
-          supportingContent = { Text("@${user.text("username")}") },
-          leadingContent = { Avatar(vm, user.text("name"), user.optLong("avatar_id")) },
-          trailingContent = { TextButton(onClick = { selectedMember = entry }) { Text("مدیریت") } },
-        )
-      }
-      item {
-        TextButton(
-          onClick = {
-            vm.launch {
-              val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
-              members =
-                (members + vm.api.list("/conversations/$cid/members?after=$last")).distinctBy {
-                  it.optJSONObject("user")?.optLong("id") ?: 0
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Switch(
+              muted,
+              { v ->
+                vm.launch {
+                  vm.api.call("PATCH", "/conversations/$cid/members/${vm.userId}", obj("muted" to v))
+                  muted = v
                 }
+              },
+              colors = signalSwitchColors(),
+            )
+            Text("بی‌صدا کردن اعلان این گفتگو")
+          }
+        }
+      }
+      if (direct && peer != null) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+              onClick = { blockConfirm = true },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(26.dp),
+              colors =
+                ButtonDefaults.outlinedButtonColors(
+                  contentColor = MaterialTheme.colorScheme.error
+                ),
+            ) {
+              Text(if (blocked) "رفع مسدودی کاربر" else "مسدود کردن کاربر")
+            }
+            OutlinedButton(
+              onClick = { reportConfirm = true },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(26.dp),
+            ) {
+              Icon(painterResource(R.drawable.ic_flag), contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("گزارش کاربر")
             }
           }
-        ) {
-          Text("اعضای بیشتر")
         }
       }
-      if (c.text("kind") != "direct")
-        item {
-          OutlinedButton(onClick = { leaveConfirm = true }) { Text("خروج از گفتگو") }
-          if (c.optLong("owner_id") == vm.userId)
-            TextButton(onClick = { deleteConfirm = true }) { Text("حذف گروه یا کانال") }
+      if (!direct) {
+        item { Text("اعضا و مدیران", style = MaterialTheme.typography.titleMedium) }
+        items(members, key = { it.optJSONObject("user")?.optLong("id") ?: 0 }) { entry ->
+          val user = entry.optJSONObject("user") ?: JSONObject()
+          val memberPerms =
+            runCatching { JSONObject(entry.optJSONObject("member")?.text("permissions") ?: "{}") }
+              .getOrDefault(JSONObject())
+          val isMemberOwner = user.optLong("id") == c.optLong("owner_id")
+          val isAdminMember =
+            isMemberOwner || memberPerms.keys().asSequence().any { memberPerms.optBoolean(it) }
+          ListItem(
+            headlineContent = {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(user.text("name"))
+                Badge(user.text("badge"))
+              }
+            },
+            supportingContent = {
+              Text(
+                "@${user.text("username")}" +
+                  when {
+                    isMemberOwner -> " · مالک"
+                    isAdminMember -> " · مدیر"
+                    else -> ""
+                  }
+              )
+            },
+            leadingContent = { Avatar(vm, user.text("name"), user.optLong("avatar_id")) },
+            trailingContent = {
+              if (allowed("manage_admins") && user.optLong("id") != vm.userId && !isMemberOwner)
+                TextButton(onClick = { selectedMember = entry }) { Text("مدیریت") }
+            },
+          )
         }
+        item {
+          TextButton(
+            onClick = {
+              vm.launch {
+                val last = members.lastOrNull()?.optJSONObject("user")?.optLong("id") ?: 0
+                members =
+                  (members + vm.api.list("/conversations/$cid/members?after=$last")).distinctBy {
+                    it.optJSONObject("user")?.optLong("id") ?: 0
+                  }
+              }
+            }
+          ) {
+            Text("اعضای بیشتر")
+          }
+        }
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!isOwner)
+              OutlinedButton(
+                onClick = { leaveConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+              ) {
+                Text("خروج از گفتگو")
+              }
+            if (isOwner)
+              TextButton(onClick = { deleteConfirm = true }) { Text("حذف گروه یا کانال") }
+          }
+        }
+      }
     }
   }
   selectedMember?.let { entry ->
@@ -285,6 +442,38 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       },
     )
   }
+  if (blockConfirm && peer != null)
+    ConfirmDialog(
+      title = if (blocked) "رفع مسدودی؟" else "مسدود کردن کاربر؟",
+      text =
+        if (blocked) "«${peer.text("name")}» دوباره می‌تواند به تو پیام بدهد."
+        else "«${peer.text("name")}» برای تو مسدود می‌شود و دیگر نمی‌تواند به تو پیام بدهد.",
+      confirmLabel = if (blocked) "رفع مسدودی" else "مسدود کردن",
+      onDismiss = { blockConfirm = false },
+    ) {
+      vm.launch {
+        if (blocked) vm.api.call("DELETE", "/blocks/${peer.optLong("id")}")
+        else vm.api.call("PUT", "/blocks/${peer.optLong("id")}")
+        blocked = !blocked
+      }
+    }
+  if (reportConfirm && peer != null)
+    ConfirmDialog(
+      title = "گزارش این کاربر؟",
+      text = "«${peer.text("name")}» برای بررسی به مدیران فرستاده می‌شود.",
+      confirmLabel = "ارسال گزارش",
+      danger = false,
+      onDismiss = { reportConfirm = false },
+    ) {
+      vm.launch {
+        vm.api.call(
+          "POST",
+          "/reports",
+          obj("target_type" to "user", "target_id" to peer.optLong("id"), "reason" to "گزارش کاربر از اطلاعات گفتگو"),
+        )
+        vm.error = "گزارش ارسال شد"
+      }
+    }
   if (deleteConfirm)
     ConfirmDialog(
       title = "حذف کامل گفتگو؟",
@@ -325,6 +514,31 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
 }
 
 @Composable
+fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+  Row(
+    Modifier.fillMaxWidth()
+      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+      .padding(vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      label,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.width(110.dp),
+    )
+    Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    if (onClick != null)
+      Icon(
+        painterResource(R.drawable.ic_copy),
+        contentDescription = "کپی",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
+  }
+}
+
+@Composable
 fun MemberDialog(
   vm: MessengerViewModel,
   c: JSONObject,
@@ -341,6 +555,13 @@ fun MemberDialog(
     mutableStateOf(rights.keys().asSequence().filter { rights.optBoolean(it) }.toSet())
   }
   var confirm by remember { mutableStateOf<String?>(null) }
+  val isOwner = vm.userId > 0 && c.optLong("owner_id") == vm.userId
+  val myPerms =
+    remember(c.optLong("id")) {
+      runCatching { JSONObject(c.text("my_permissions").ifBlank { "{}" }) }
+        .getOrDefault(JSONObject())
+    }
+  fun allowed(perm: String) = isOwner || myPerms.optBoolean(perm)
   val names =
     listOf(
       "post" to "ارسال در کانال",
@@ -357,13 +578,15 @@ fun MemberDialog(
     title = { Text(user.text("name")) },
     text = {
       Column {
+        if (allowed("manage_admins"))
         names.forEach { (key, label) ->
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(state.contains(key), { v -> state = if (v) state + key else state - key }, colors = signalCheckboxColors())
             Text(label)
           }
         }
-        TextButton(onClick = { confirm = "remove" }) { Text("حذف از گفتگو") }
+        if (allowed("remove_members"))
+          TextButton(onClick = { confirm = "remove" }) { Text("حذف از گفتگو") }
         TextButton(onClick = { confirm = "block" }) { Text("مسدود کردن کاربر برای من") }
         if (c.optLong("owner_id") == vm.userId)
           TextButton(onClick = { confirm = "transfer" }) {
@@ -372,7 +595,8 @@ fun MemberDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = { confirm = "permissions" }) { Text("ذخیره دسترسی‌ها") }
+      if (allowed("manage_admins"))
+        TextButton(onClick = { confirm = "permissions" }) { Text("ذخیره دسترسی‌ها") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
   )
