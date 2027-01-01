@@ -432,7 +432,9 @@ func (a *App) closeReport(w http.ResponseWriter, r *http.Request, u User) {
 // adminConversationSearch finds groups/channels by title, slug or id so the
 // admin explore tab can search first and then edit badge/explore.
 func (a *App) adminConversationSearch(w http.ResponseWriter, r *http.Request, u User) {
-	a.require(u, "admin.explore")
+	if !a.allowed(u, "admin.explore") && !a.allowed(u, "admin.settings") {
+		fail(403, "permission denied: admin.explore")
+	}
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	query := a.DB.Where("kind <> ?", "direct").Order("id DESC").Limit(limit(r))
 	if q != "" {
@@ -491,4 +493,33 @@ func (a *App) transfer(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	check(a.DB.Model(&c).Update("owner_id", b.UserID).Error)
 	respond(w, 200, map[string]bool{"ok": true})
+}
+
+func (a *App) forcedChannel(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	cid := forcedChannelID(a.DB)
+	var c *Conversation
+	if cid > 0 {
+		var found Conversation
+		if a.DB.Where("id = ? AND kind = ?", cid, "channel").First(&found).Error == nil {
+			c = &found
+		}
+	}
+	respond(w, 200, map[string]any{"conversation_id": cid, "conversation": c})
+}
+func (a *App) setForcedChannel(w http.ResponseWriter, r *http.Request, u User) {
+	a.require(u, "admin.settings")
+	var b struct {
+		ConversationID uint64 `json:"conversation_id"`
+	}
+	decode(r, &b)
+	if b.ConversationID > 0 {
+		var c Conversation
+		if a.DB.Where("id = ? AND kind = ?", b.ConversationID, "channel").First(&c).Error != nil {
+			fail(400, "forced channel must be a channel")
+		}
+	}
+	check(a.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&Setting{ID: 2, Value: jsonString(map[string]uint64{"conversation_id": b.ConversationID})}).Error)
+	a.audit(u, "forced_channel.update", b.ConversationID)
+	a.forcedChannel(w, r, u)
 }
