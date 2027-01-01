@@ -707,3 +707,13 @@ func TestEditWindowDeletePurgeClearDeleteSelfChannelViewsSeenPage(t *testing.T) 
 		t.Fatalf("seen page must list reader: %s", seen)
 	}
 }
+
+func TestAllowedReactionsRestriction(t *testing.T) {
+	h := setup(t)
+	ch := mid(h.call(h.one, "POST", "/conversations", map[string]any{"kind": "channel", "title": "ری‌اکشن", "visibility": "public", "slug": "react_test"}, 201))
+	h.call(h.two, "POST", "/conversations/join", map[string]string{"slug": "react_test"}, 200)
+	post := mid(h.call(h.one, "POST", fmt.Sprintf("/conversations/%d/messages", ch), map[string]any{"kind": "text", "body": "x", "client_id": "react-post"}, 201))
+	h.call(h.one, "PATCH", fmt.Sprintf("/conversations/%d", ch), map[string]any{"allowed_reactions": []string{"🔥", "🖕"}}, 200)
+	h.call(h.two, "PUT", fmt.Sprintf("/messages/%d/reaction", post), map[string]string{"emoji": "😂"}, 403)
+	h.call(h.two, "PUT", fmt.Sprintf("/messages/%d/reaction", post), map[string]string{"emoji": "🖕"}, 200)
+}
