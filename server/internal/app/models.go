@@ -52,14 +52,17 @@ type Conversation struct {
 	LastMessage   any        `gorm:"-" json:"last_message,omitempty"`
 	PeerOnline    bool       `gorm:"-" json:"peer_online"`
 	PeerLastSeen  *time.Time `gorm:"-" json:"peer_last_seen_at,omitempty"`
+	Pinned        bool       `gorm:"-" json:"pinned"`
+	PinnedAt      *time.Time `gorm:"-" json:"pinned_at,omitempty"`
 }
 type Member struct {
 	ConversationID uint64    `gorm:"primaryKey" json:"conversation_id"`
 	UserID         uint64    `gorm:"primaryKey;index" json:"user_id"`
 	Permissions    string    `gorm:"type:text" json:"permissions"`
 	ReadID         uint64    `json:"read_id"`
-	Muted          bool      `json:"muted"`
-	CreatedAt      time.Time `json:"created_at"`
+	Muted          bool       `json:"muted"`
+	PinnedAt       *time.Time `json:"pinned_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 type Invitation struct {
 	ID             uint64    `json:"id"`
@@ -107,6 +110,7 @@ type Media struct {
 	Name      string    `gorm:"size:190" json:"name"`
 	MIME      string    `gorm:"size:100" json:"mime"`
 	Path      string    `gorm:"size:190" json:"-"`
+	StorageID string    `gorm:"size:40;index" json:"-"`
 	Size      int64     `json:"size"`
 	Removed   bool      `gorm:"index" json:"removed"`
 	Retained  bool      `json:"-"`
