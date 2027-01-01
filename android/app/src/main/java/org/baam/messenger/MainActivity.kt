@@ -531,19 +531,44 @@ fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
 fun ChatTile(vm: MessengerViewModel, chat: JSONObject, onClick: () -> Unit) {
   val title = chat.text("title").ifBlank { "گفتگو" }
   val last = chat.optJSONObject("last_message")
+  val mediaLabel =
+    when (last?.text("kind")) {
+      "image" -> "📷 عکس"
+      "video" -> "🎬 ویدیو"
+      "voice" -> "🎤 پیام صوتی"
+      "music" -> "🎵 موسیقی"
+      "document" -> "📎 فایل"
+      "location" -> "📍 موقعیت مکانی"
+      "poll" -> "📊 نظرسنجی"
+      else -> ""
+    }
+  val previewBody =
+    when {
+      last == null -> ""
+      last.optBoolean("deleted") -> "پیام حذف‌شده"
+      last.text("kind") == "location" || last.text("kind") == "poll" -> mediaLabel
+      last.text("body").isNotBlank() -> last.text("body")
+      last.text("caption").isNotBlank() ->
+        if (mediaLabel.isNotBlank()) "$mediaLabel · ${last.text("caption")}" else last.text("caption")
+      else -> mediaLabel
+    }
+  val senderPrefix =
+    when {
+      last == null || previewBody.isBlank() -> ""
+      last.optLong("sender_id") == vm.userId && vm.userId > 0 -> "شما: "
+      chat.text("kind") == "group" || chat.text("kind") == "channel" ->
+        last.optJSONObject("sender")?.text("name")?.ifBlank { null }?.plus(": ") ?: ""
+      else -> ""
+    }
   val preview =
-    listOf(
-        last?.text("body").orEmpty(),
-        last?.text("caption").orEmpty(),
-        chat.text("last_message_body"),
-        chat.text("preview"),
-      )
-      .firstOrNull { it.isNotBlank() }
-      ?: when (chat.text("kind")) {
-        "channel" -> "کانال · ${chat.text("slug")}"
-        "group" -> "گروه · ${chat.text("slug")}"
-        else -> "گفتگوی خصوصی"
-      }
+    (senderPrefix + previewBody).ifBlank {
+      listOf(chat.text("last_message_body"), chat.text("preview")).firstOrNull { it.isNotBlank() }
+        ?: when (chat.text("kind")) {
+          "channel" -> "کانال · ${chat.text("slug")}"
+          "group" -> "گروه · ${chat.text("slug")}"
+          else -> "گفتگوی خصوصی"
+        }
+    }
   val time =
     timeLabel(
       listOf(last?.text("created_at").orEmpty(), chat.text("last_message_at"), chat.text("updated_at"))
@@ -973,6 +998,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
   val user = vm.me?.optJSONObject("user") ?: return
   var name by remember(user.text("name")) { mutableStateOf(user.text("name")) }
   var username by remember(user.text("username")) { mutableStateOf(user.text("username")) }
+  var bio by remember(user.text("bio")) { mutableStateOf(user.text("bio")) }
   var invites by
     remember(user.optBoolean("allow_invites")) { mutableStateOf(user.optBoolean("allow_invites")) }
   var confirmLogout by remember { mutableStateOf(false) }
@@ -1008,6 +1034,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     }
     Field(name, { name = it }, "نام نمایشی")
     Field(username, { username = it }, "آیدی", error = rememberAvailability(vm, "user", username, current = user.text("username")))
+    Field(bio, { if (it.length <= 200) bio = it }, "بیو")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Switch(invites, { invites = it }, colors = signalSwitchColors())
       Spacer(Modifier.width(10.dp))
@@ -1019,7 +1046,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
           vm.api.call(
             "PATCH",
             "/me",
-            obj("name" to name, "username" to username, "allow_invites" to invites),
+            obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio),
           )
           vm.me = vm.api.json("GET", "/me")
         }
