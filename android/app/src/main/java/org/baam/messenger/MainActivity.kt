@@ -898,6 +898,34 @@ fun HomeScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String = 
   if (create) CreateChatDialog(vm, onDismiss = { create = false })
 }
 
+
+@Composable
+fun UserPreviewCard(vm: MessengerViewModel, user: JSONObject) {
+  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+    Row(
+      Modifier.fillMaxWidth().padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Avatar(vm, user.text("name"), user.optLong("avatar_id"), 56)
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(user.text("name"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Badge(user.text("badge"))
+        }
+        Text("@${user.text("username")}", color = SignalBlue, style = MaterialTheme.typography.bodySmall)
+        Text(
+          presenceLabel(user.optBoolean("online"), user.text("last_seen_at")),
+          color = if (user.optBoolean("online")) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodySmall,
+        )
+        if (user.text("bio").isNotBlank())
+          Text(user.text("bio"), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      }
+    }
+  }
+}
+
 @Composable
 fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
   var kind by remember { mutableStateOf("direct") }
@@ -905,6 +933,30 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
   var slug by remember { mutableStateOf("") }
   var identity by remember { mutableStateOf("") }
   var public by remember { mutableStateOf(false) }
+  var preview by remember { mutableStateOf<JSONObject?>(null) }
+  var previewState by remember { mutableStateOf("") }
+  LaunchedEffect(kind, identity) {
+    preview = null
+    if (kind != "direct" || identity.isBlank()) {
+      previewState = ""
+      return@LaunchedEffect
+    }
+    previewState = "loading"
+    kotlinx.coroutines.delay(450)
+    val found =
+      runCatching {
+          vm.api.json(
+            "GET",
+            "/users/lookup?identity=" + android.net.Uri.encode(identity.trim()),
+          )
+        }
+        .getOrNull()
+    if (found == null) previewState = "notfound"
+    else {
+      preview = found
+      previewState = "found"
+    }
+  }
   val slugTaken = if (kind != "direct") rememberAvailability(vm, "conversation", slug) else null
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -917,7 +969,29 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
             FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(n) }, colors = signalChipColors())
           }
         }
-        if (kind == "direct") Field(identity, { identity = it }, "ایمیل یا آیدی کاربر")
+        if (kind == "direct") {
+          Field(identity, { identity = it }, "ایمیل یا آیدی کاربر")
+          when (previewState) {
+            "loading" ->
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("در حال پیدا کردن کاربر…", style = MaterialTheme.typography.bodySmall)
+              }
+            "notfound" ->
+              Text(
+                "کاربری با این ایمیل یا آیدی پیدا نشد.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+              )
+            "found" -> preview?.let { UserPreviewCard(vm, it) }
+          }
+          if (preview != null)
+            Text(
+              "قبل از شروع گفتگو، مشخصات کاربر را بررسی کن؛ هنوز گفتگویی ساخته نشده است.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         else {
           Field(title, { title = it }, "عنوان")
           Field(slug, { slug = it }, "آیدی انگلیسی", error = slugTaken)
@@ -936,11 +1010,11 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
             onDismiss()
           }
         },
-        enabled = slugTaken == null,
+        enabled = slugTaken == null && (kind != "direct" || preview != null),
         shape = RoundedCornerShape(20.dp),
         colors = signalButtonColors(),
       ) {
-        Text("ایجاد")
+        Text(if (kind == "direct") "شروع گفتگو" else "ایجاد")
       }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
@@ -951,6 +1025,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
 fun ContactsScreen(vm: MessengerViewModel) {
   var identity by remember { mutableStateOf("") }
   var deleteTarget by remember { mutableStateOf<JSONObject?>(null) }
+  var previewTarget by remember { mutableStateOf<JSONObject?>(null) }
   LaunchedEffect(Unit) { vm.loadContacts() }
   Column(Modifier.padding(horizontal = 16.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -971,7 +1046,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
       items(vm.contacts, key = { it.optLong("id") }) { u ->
         Row(
           Modifier.fillMaxWidth()
-            .clickable { vm.create("direct", "", "", "private", u.text("username")) }
+            .clickable { previewTarget = u }
             .padding(vertical = 10.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1004,6 +1079,36 @@ fun ContactsScreen(vm: MessengerViewModel) {
       }
       item { TextButton(onClick = { vm.loadContacts(true) }) { Text("بیشتر") } }
     }
+  }
+  previewTarget?.let { u ->
+    AlertDialog(
+      onDismissRequest = { previewTarget = null },
+      shape = RoundedCornerShape(28.dp),
+      title = { Text("گفتگوی خصوصی تازه") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          UserPreviewCard(vm, u)
+          Text(
+            "با شروع گفتگو، صفحهٔ چت باز می‌شود و تا پیام نفرستی چیزی برای کاربر ارسال نمی‌شود.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            previewTarget = null
+            vm.create("direct", "", "", "private", u.text("username"))
+          },
+          shape = RoundedCornerShape(20.dp),
+          colors = signalButtonColors(),
+        ) {
+          Text("شروع گفتگو")
+        }
+      },
+      dismissButton = { TextButton(onClick = { previewTarget = null }) { Text("انصراف") } },
+    )
   }
   deleteTarget?.let { u ->
     ConfirmDialog(
