@@ -1985,3 +1985,15 @@ func TestBannedMemberExcludedFromForcedMembership(t *testing.T) {
 	}
 	h.sendAs(h.two, group, "ban-forced-2", "back")
 }
+
+func TestRegisterNameNeverPasswordAndUsernameLogin(t *testing.T) {
+	h := setup(t)
+	reg := h.call("", "POST", "/auth/register", map[string]string{"email": "guard@example.org", "username": "guarduser", "name": "long-password-123", "password": "long-password-123"}, 200)
+	if bytes.Contains(reg, []byte(`"name":"long-password-123"`)) || !bytes.Contains(reg, []byte(`"name":"guarduser"`)) {
+		t.Fatalf("display name must fall back to username, got %s", reg)
+	}
+	h.call("", "POST", "/auth/login", map[string]string{"identifier": "guarduser", "password": "long-password-123"}, 200)
+	h.call("", "POST", "/auth/login", map[string]string{"identifier": "@GuardUser", "password": "long-password-123"}, 200)
+	h.call("", "POST", "/auth/login", map[string]string{"email": "guard@example.org", "password": "long-password-123"}, 200)
+	h.call("", "POST", "/auth/login", map[string]string{"identifier": "guarduser", "password": "wrong-password-123"}, 401)
+}

@@ -347,8 +347,9 @@ fun AuthScreen(vm: MessengerViewModel) {
     }
   val emailError =
     when {
-      email.isBlank() -> "ایمیل را وارد کنید"
-      !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(email.trim()) -> "ایمیل معتبر نیست"
+      email.isBlank() -> if (register) "ایمیل را وارد کنید" else "ایمیل یا آیدی را وارد کنید"
+      register && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(email.trim()) ->
+        "ایمیل معتبر نیست"
       else -> null
     }
   val passwordError =
@@ -404,7 +405,7 @@ fun AuthScreen(vm: MessengerViewModel) {
     Field(
       email,
       { email = it },
-      "ایمیل",
+      if (register) "ایمیل" else "ایمیل یا آیدی",
       error = shown(emailError, email),
       keyboardType = KeyboardType.Email,
     )

@@ -417,9 +417,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
   fun login(email: String, password: String, name: String, username: String, register: Boolean) =
     launch {
-      val body = obj("email" to email, "password" to password)
+      val body = if (register) obj("email" to email, "password" to password) else obj("identifier" to email, "password" to password)
       if (register) {
-        body.put("name", name)
+        body.put("name", if (name.isBlank() || name == password) username else name)
         body.put("username", username)
       }
       val result = api.json("POST", if (register) "/auth/register" else "/auth/login", body)

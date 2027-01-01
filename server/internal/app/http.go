@@ -194,6 +194,12 @@ func (a *App) register(w http.ResponseWriter, r *http.Request, _ User) {
 	decode(r, &b)
 	b.Email = normalizeIdentity(b.Email)
 	b.Username = normalizeIdentity(b.Username)
+	b.Name = strings.TrimSpace(b.Name)
+	// Never let a password (e.g. autofilled into the display-name field)
+	// become the public display name; fall back to the username.
+	if b.Name == "" || b.Name == b.Password {
+		b.Name = b.Username
+	}
 	if !validEmail(b.Email) || !usernameRE.MatchString(b.Username) || !validName(b.Name, 100) || !validPassword(b.Password) {
 		fail(400, "invalid registration; password requires at least 10 characters")
 	}
@@ -230,10 +236,23 @@ func (a *App) register(w http.ResponseWriter, r *http.Request, _ User) {
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ User) {
 	done := a.authSlot(r)
 	defer done()
-	var b struct{ Email, Password string }
+	var b struct {
+		Email      string
+		Username   string
+		Identifier string
+		Password   string
+	}
 	decode(r, &b)
+	identifier := normalizeIdentity(b.Identifier)
+	if identifier == "" {
+		identifier = normalizeIdentity(b.Email)
+	}
+	if identifier == "" {
+		identifier = normalizeIdentity(b.Username)
+	}
+	identifier = strings.TrimPrefix(identifier, "@")
 	var u User
-	e := a.DB.Where("email = ?", normalizeIdentity(b.Email)).First(&u).Error
+	e := a.DB.Where("email = ? OR username = ?", identifier, identifier).First(&u).Error
 	if e != nil || u.Banned || !passwordOK(u.Password, b.Password) {
 		fail(401, "invalid credentials")
 	}
@@ -256,6 +275,9 @@ func (a *App) editMe(w http.ResponseWriter, r *http.Request, u User) {
 	decode(r, &b)
 	values := map[string]any{}
 	if b.Name != nil {
+		if b.Password != "" && strings.TrimSpace(*b.Name) == b.Password {
+			fail(400, "invalid name")
+		}
 		if !validName(*b.Name, 100) {
 			fail(400, "invalid name")
 		}
