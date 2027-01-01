@@ -73,6 +73,9 @@ import org.json.JSONObject
 fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
   val context = LocalContext.current
   val list = rememberLazyListState()
+  // reverseLayout puts the newest message at index 0; reset on chat
+  // change so switching chats never lands in old messages.
+  LaunchedEffect(vm.selected?.optLong("id")) { list.scrollToItem(0) }
   var draft by remember(vm.selected?.optLong("id")) { mutableStateOf(TextFieldValue("")) }
   var chosen by remember { mutableStateOf<JSONObject?>(null) }
   var reactionViewersFor by remember { mutableStateOf<JSONObject?>(null) }
