@@ -166,6 +166,7 @@ type Report struct {
 	TargetID   uint64    `json:"target_id"`
 	Reason     string    `gorm:"type:text" json:"reason"`
 	Closed     bool      `json:"closed"`
+	Status     string    `gorm:"size:20;default:pending" json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 type Setting struct {
