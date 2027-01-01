@@ -913,7 +913,7 @@ fun UserPreviewCard(vm: MessengerViewModel, user: JSONObject) {
           Text(user.text("name"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           Badge(user.text("badge"))
         }
-        Text("@${user.text("username")}", color = SignalBlue, style = MaterialTheme.typography.bodySmall)
+        UsernameText(user.text("username"))
         Text(
           presenceLabel(user.optBoolean("online"), user.text("last_seen_at")),
           color = if (user.optBoolean("online")) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1058,11 +1058,7 @@ fun ContactsScreen(vm: MessengerViewModel) {
               Spacer(Modifier.width(6.dp))
               Badge(u.text("badge"))
             }
-            Text(
-              "@${u.text("username")}",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            UsernameText(u.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
           IconButton(onClick = { deleteTarget = u }) {
             Icon(
@@ -1163,8 +1159,9 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         Spacer(Modifier.width(6.dp))
         Badge(user.text("badge"))
       }
+      UsernameText(user.text("username"), color = MaterialTheme.colorScheme.onSurfaceVariant)
       Text(
-        "@${user.text("username")} · ${user.text("email")}",
+        user.text("email"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
       )
