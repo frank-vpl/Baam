@@ -182,6 +182,7 @@ type Notification struct {
 	ConversationID uint64    `json:"conversation_id"`
 	MessageID      uint64    `json:"message_id"`
 	Kind           string    `gorm:"size:20" json:"kind"`
+	SenderID       uint64    `gorm:"-" json:"sender_id,omitempty"`
 	Pushed         bool      `gorm:"index" json:"-"`
 	Attempts       int       `json:"-"`
 	RetryAt        time.Time `gorm:"index;autoCreateTime" json:"-"`

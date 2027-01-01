@@ -149,7 +149,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
   private suspend fun signedIn() {
-    me = api.json("GET", "/me")
+    me = api.json("GET", "/me").also { api.store.userId = it.optLong("id") }
     refreshLists()
     connect()
     scheduleInbox(api.context)
@@ -760,7 +760,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   fun setProfileAvatar(uri: Uri) = launch {
     val media = api.upload(uri, "avatar", "avatar")
     api.call("PUT", "/me/avatar", obj("media_id" to media.optLong("id")))
-    me = api.json("GET", "/me")
+    me = api.json("GET", "/me").also { api.store.userId = it.optLong("id") }
     error = "عکس پروفایل با موفقیت تغییر کرد ✓"
   }
 

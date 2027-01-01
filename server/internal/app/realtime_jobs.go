@@ -160,7 +160,18 @@ func (a *App) notifications(w http.ResponseWriter, r *http.Request, u User) {
 		q = q.Where("id > ?", v)
 	}
 	check(q.Find(&ns).Error)
-	respond(w, 200, ns)
+	out := ns[:0]
+	for _, n := range ns {
+		var msg Message
+		if a.DB.Select("sender_id").First(&msg, n.MessageID).Error == nil {
+			n.SenderID = msg.SenderID
+			if msg.SenderID == u.ID {
+				continue // never notify a user about their own message
+			}
+		}
+		out = append(out, n)
+	}
+	respond(w, 200, out)
 }
 func (a *App) registerDevice(w http.ResponseWriter, r *http.Request, u User) {
 	did := r.PathValue("device")
@@ -172,10 +183,9 @@ func (a *App) registerDevice(w http.ResponseWriter, r *http.Request, u User) {
 	if len(b.Token) < 20 || len(b.Token) > 4096 {
 		fail(400, "invalid FCM token")
 	}
-	var old Device
-	if a.DB.First(&old, "id = ?", did).Error == nil && old.UserID != u.ID {
-		fail(409, "device id already registered")
-	}
+	// A physical device can switch accounts: the token follows the account
+	// currently signed in on it, otherwise the previous account's pushes
+	// (including messages the new account just sent) land on this phone.
 	check(a.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"token", "user_id"})}).Create(&Device{ID: did, UserID: u.ID, Token: a.seal(b.Token)}).Error)
 	respond(w, 200, map[string]bool{"ok": true})
 }
@@ -388,13 +398,22 @@ func (a *App) pushBatch(ctx context.Context, client *http.Client) {
 		if ctx.Err() != nil {
 			return
 		}
+		var msg Message
+		senderID := uint64(0)
+		if a.DB.Select("sender_id").First(&msg, n.MessageID).Error == nil {
+			senderID = msg.SenderID
+			if senderID == n.UserID {
+				_ = a.DB.Model(&n).Update("pushed", true).Error
+				continue // never push a user about their own message
+			}
+		}
 		var ds []Device
 		if a.DB.Where("user_id = ?", n.UserID).Find(&ds).Error != nil {
 			continue
 		}
 		sent := len(ds) > 0
 		for _, d := range ds {
-			payload := map[string]any{"message": map[string]any{"token": a.unseal(d.Token), "data": map[string]string{"notification_id": strconv.FormatUint(n.ID, 10), "conversation_id": strconv.FormatUint(n.ConversationID, 10), "message_id": strconv.FormatUint(n.MessageID, 10)}, "notification": map[string]string{"title": "بام", "body": "پیام جدید دارید"}, "android": map[string]any{"priority": "high", "notification": map[string]string{"channel_id": "messages", "tag": "baam-" + strconv.FormatUint(n.ID, 10)}}}}
+			payload := map[string]any{"message": map[string]any{"token": a.unseal(d.Token), "data": map[string]string{"notification_id": strconv.FormatUint(n.ID, 10), "conversation_id": strconv.FormatUint(n.ConversationID, 10), "message_id": strconv.FormatUint(n.MessageID, 10), "sender_id": strconv.FormatUint(senderID, 10)}, "notification": map[string]string{"title": "بام", "body": "پیام جدید دارید"}, "android": map[string]any{"priority": "high", "notification": map[string]string{"channel_id": "messages", "tag": "baam-" + strconv.FormatUint(n.ID, 10)}}}}
 			req, e := http.NewRequestWithContext(ctx, "POST", "https://fcm.googleapis.com/v1/projects/"+a.Config.FirebaseProject+"/messages:send", strings.NewReader(jsonString(payload)))
 			if e != nil {
 				sent = false

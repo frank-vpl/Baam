@@ -128,6 +128,12 @@ class SessionStore(context: Context) {
       prefs.edit().putStringSet("liked", v.map { it.toString() }.toSet()).apply()
     }
 
+  var userId: Long
+    get() = prefs.getLong("userId", 0)
+    set(v) {
+      prefs.edit().putLong("userId", v).apply()
+    }
+
   var lastNotification: Long
     get() = prefs.getLong("lastNotification", 0)
     set(v) {

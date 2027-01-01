@@ -47,6 +47,12 @@ suspend fun registerPush(api: Api) {
 
 class BaamMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
+    val api = Api(this)
+    if (api.store.token.isEmpty()) return
+    // Never notify about our own messages (e.g. sent from web/another device,
+    // or a push left over from an account previously signed in on this phone).
+    val sender = message.data["sender_id"]?.toLongOrNull() ?: 0L
+    if (sender != 0L && sender == api.store.userId) return
     val id = message.data["notification_id"]?.toLongOrNull() ?: System.currentTimeMillis()
     postNotification(this, id)
   }

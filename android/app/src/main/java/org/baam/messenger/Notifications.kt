@@ -63,7 +63,9 @@ suspend fun syncInbox(api: Api) =
       val xs = api.list("/notifications?after=${api.store.lastNotification}&limit=100")
       for (n in xs) {
         val id = n.optLong("id")
-        postNotification(api.context, id)
+        // Never notify about our own messages (e.g. sent from web/another device).
+        if (n.optLong("sender_id") == 0L || n.optLong("sender_id") != api.store.userId)
+          postNotification(api.context, id)
         api.store.lastNotification = id
       }
       if (xs.size < 100) return@withLock
