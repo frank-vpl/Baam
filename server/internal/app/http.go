@@ -255,6 +255,8 @@ func (a *App) conversationView(c Conversation, u User) Conversation {
 				c.Title = p.Name
 				c.AvatarID = p.AvatarID
 				c.Badge = p.Badge
+				c.PeerLastSeen = p.LastSeenAt
+				c.PeerOnline = p.LastSeenAt != nil && time.Since(*p.LastSeenAt) < 90*time.Second
 			}
 		}
 	}
