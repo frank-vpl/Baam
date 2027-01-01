@@ -29,6 +29,7 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "settings" to "محدودیت‌ها",
         "retention" to "پاک‌سازی",
         "explore" to "اکسپلور",
+        "reports" to "گزارش‌ها",
       )
       .filter { permissions.optBoolean("*") || permissions.optBoolean("admin.${it.first}") }
   Column(Modifier.fillMaxSize()) {
@@ -45,6 +46,7 @@ fun AdminScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         "settings" -> AdminSettings(vm)
         "retention" -> AdminRetention(vm)
         "explore" -> AdminExplore(vm)
+        "reports" -> AdminReports(vm)
       }
     }
   }
@@ -840,5 +842,105 @@ fun StorageSettings(vm: MessengerViewModel) {
       },
       colors = signalButtonColors(),
     ) { Text("آزمایش اتصال و ذخیره") }
+  }
+}
+
+
+@Composable
+fun AdminReports(vm: MessengerViewModel) {
+  var reports by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var end by remember { mutableStateOf(false) }
+  var loading by remember { mutableStateOf(false) }
+  var confirmAll by remember { mutableStateOf<String?>(null) }
+  fun load(reset: Boolean = false) {
+    if (loading || (end && !reset)) return
+    loading = true
+    vm.launch {
+      val before = if (reset) 0 else reports.lastOrNull()?.optLong("id") ?: 0
+      val page = vm.api.list("/admin/reports?limit=30" + if (before > 0) "&before=$before" else "")
+      reports = if (reset) page else reports + page
+      end = page.size < 30
+      loading = false
+    }
+  }
+  LaunchedEffect(Unit) { load(true) }
+  val pending = reports.filter { !it.optBoolean("closed") }
+  Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Text("گزارش‌های در انتظار: ${pending.size}", style = MaterialTheme.typography.titleMedium)
+    Text(
+      "تأیید گزارش یعنی اقدام: پیام گزارش‌شده حذف و کاربر گزارش‌شده مسدود می‌شود. رد یعنی بدون اقدام بسته می‌شود.",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(onClick = { confirmAll = "approved" }, enabled = pending.isNotEmpty(), colors = signalButtonColors()) {
+        Text("تأیید همه")
+      }
+      OutlinedButton(onClick = { confirmAll = "rejected" }, enabled = pending.isNotEmpty()) { Text("رد همه") }
+    }
+    val state = rememberLazyListState()
+    LaunchedEffect(state) {
+      snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+        .collect { if (it >= reports.size - 5) load() }
+    }
+    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      items(reports) { rep ->
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+          Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              (if (rep.text("target_type") == "message") "پیام" else "کاربر") + " #${rep.optLong("target_id")}",
+              style = MaterialTheme.typography.titleSmall,
+            )
+            Text(rep.text("reason"), style = MaterialTheme.typography.bodyMedium)
+            Text(
+              when {
+                rep.text("status") == "approved" -> "تأیید شده ✓"
+                rep.text("status") == "rejected" -> "رد شده"
+                rep.optBoolean("closed") -> "بسته شده"
+                else -> "در انتظار بررسی"
+              },
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!rep.optBoolean("closed"))
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                  onClick = {
+                    vm.launch {
+                      vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "approved"))
+                      load(true)
+                    }
+                  },
+                  colors = signalButtonColors(),
+                ) { Text("تأیید") }
+                OutlinedButton(
+                  onClick = {
+                    vm.launch {
+                      vm.api.call("PATCH", "/admin/reports/${rep.optLong("id")}", obj("status" to "rejected"))
+                      load(true)
+                    }
+                  },
+                ) { Text("رد") }
+              }
+          }
+        }
+      }
+    }
+  }
+  confirmAll?.let { status ->
+    ConfirmDialog(
+      title = if (status == "approved") "تأیید همهٔ گزارش‌ها؟" else "رد همهٔ گزارش‌ها؟",
+      text =
+        if (status == "approved")
+          "همهٔ گزارش‌های در انتظار تأیید می‌شوند؛ پیام‌های گزارش‌شده حذف و کاربران گزارش‌شده مسدود می‌شوند."
+        else "همهٔ گزارش‌های در انتظار بدون اقدام بسته می‌شوند.",
+      confirmLabel = if (status == "approved") "تأیید همه" else "رد همه",
+      onDismiss = { confirmAll = null },
+    ) {
+      vm.launch {
+        vm.api.call("PATCH", "/admin/reports", obj("status" to status, "all" to true))
+        load(true)
+      }
+    }
   }
 }
