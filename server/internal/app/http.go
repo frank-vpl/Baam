@@ -25,6 +25,7 @@ func (a *App) Handler() http.Handler {
 	})
 	m.HandleFunc("POST /v1/auth/register", a.wrap(false, a.register))
 	m.HandleFunc("POST /v1/auth/login", a.wrap(false, a.login))
+	m.HandleFunc("GET /v1/availability", a.wrap(false, a.availability))
 	route("POST", "/auth/logout", func(w http.ResponseWriter, r *http.Request, u User) {
 		check(a.DB.Delete(&Session{}, "id = ?", tokenHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))).Error)
 		a.Hub.Disconnect(u.ID)
@@ -523,4 +524,28 @@ func (a *App) explore(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	check(q.Find(&cs).Error)
 	respond(w, 200, cs)
+}
+
+// availability reports whether a username (kind=user) or group/channel slug
+// (kind=conversation) is still free, for inline form validation.
+func (a *App) availability(w http.ResponseWriter, r *http.Request, _ User) {
+	if !a.rate("availability:"+a.ip(r), 60, time.Minute) {
+		fail(429, "too many requests")
+	}
+	kind := r.URL.Query().Get("kind")
+	value := normalizeIdentity(r.URL.Query().Get("value"))
+	if !usernameRE.MatchString(value) {
+		respond(w, 200, map[string]any{"available": false, "valid": false})
+		return
+	}
+	var count int64
+	switch kind {
+	case "user":
+		check(a.DB.Model(&User{}).Where("username = ?", value).Count(&count).Error)
+	case "conversation":
+		check(a.DB.Model(&Conversation{}).Where("slug = ?", value).Count(&count).Error)
+	default:
+		fail(400, "invalid target type")
+	}
+	respond(w, 200, map[string]any{"available": count == 0, "valid": true})
 }
