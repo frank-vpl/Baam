@@ -666,6 +666,10 @@ fun MessageBubble(
   val density = LocalDensity.current
   var heartTick by remember(m.optLong("id")) { mutableIntStateOf(0) }
   var showSeenBy by remember(m.optLong("id")) { mutableStateOf(false) }
+  var seenReaders by remember(m.optLong("id")) {
+    mutableStateOf(m.optJSONArray("seen_by")?.objects().orEmpty())
+  }
+  var seenLoading by remember(m.optLong("id")) { mutableStateOf(false) }
   val heartScale = remember { Animatable(0f) }
   LaunchedEffect(heartTick) {
     if (heartTick > 0) {
@@ -860,6 +864,42 @@ fun MessageBubble(
                   style = MaterialTheme.typography.labelSmall,
                   color = contentColor.copy(alpha = 0.75f),
                 )
+              val chatKind = vm.selected?.text("kind").orEmpty()
+              if (chatKind == "channel")
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  Icon(
+                    painterResource(R.drawable.ic_eye),
+                    contentDescription = "بازدید",
+                    tint = contentColor.copy(alpha = 0.75f),
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Text(
+                    compactCount(m.optLong("views")),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.75f),
+                  )
+                }
+              if (chatKind == "group" && !mine && m.optInt("seen_count") > 0)
+                Row(
+                  Modifier.clickable { showSeenBy = true },
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  Icon(
+                    painterResource(R.drawable.ic_eye),
+                    contentDescription = "سین‌شده توسط",
+                    tint = contentColor.copy(alpha = 0.75f),
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Text(
+                    compactCount(m.optLong("seen_count")),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.75f),
+                  )
+                }
               if (mine) {
                 val seenCount = m.optInt("seen_count")
                 if (seenCount > 0)
@@ -937,11 +977,13 @@ fun MessageBubble(
       shape = RoundedCornerShape(28.dp),
       title = { Text("سین‌شده توسط") },
       text = {
-        val seenBy = m.optJSONArray("seen_by")?.objects().orEmpty()
-        if (seenBy.isEmpty()) Text("هنوز کسی این پیام را ندیده است.")
+        if (seenReaders.isEmpty()) Text("هنوز کسی این پیام را ندیده است.")
         else
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            seenBy.forEach { reader ->
+          Column(
+            Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            seenReaders.forEach { reader ->
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Avatar(vm, reader.text("name"), reader.optLong("avatar_id"), 40)
                 Spacer(Modifier.width(12.dp))
@@ -957,6 +999,20 @@ fun MessageBubble(
                 }
               }
             }
+            if (m.optInt("seen_count") > seenReaders.size)
+              TextButton(
+                enabled = !seenLoading,
+                onClick = {
+                  seenLoading = true
+                  vm.launch {
+                    val after = seenReaders.lastOrNull()?.optLong("id") ?: 0
+                    val more = vm.api.list("/messages/${m.optLong("id")}/seen?after=$after&limit=50")
+                    seenReaders =
+                      (seenReaders + more).distinctBy { it.optLong("id") }
+                    seenLoading = false
+                  }
+                },
+              ) { Text(if (seenLoading) "در حال بارگذاری…" else "نمایش بیشتر") }
           }
       },
       confirmButton = { TextButton(onClick = { showSeenBy = false }) { Text("بستن") } },
@@ -1609,7 +1665,19 @@ fun MessageActions(
             clipboard.setText(AnnotatedString(m.text("caption")))
             onDismiss()
           }
-        if (m.optLong("sender_id") == vm.userId && vm.userId > 0)
+        val editHours =
+          if (chat?.text("kind") == "direct")
+            vm.me?.optJSONObject("limits")?.optInt("edit_private_hours", 24) ?: 24
+          else vm.me?.optJSONObject("limits")?.optInt("edit_group_hours", 48) ?: 48
+        val editAdmin =
+          chat?.text("kind") != "direct" &&
+            (isOwner || myPerms.optBoolean("delete_messages") ||
+              myPerms.optBoolean("manage_admins") || myPerms.optBoolean("edit_info"))
+        val createdAt = parseServerTime(m.text("created_at"))
+        val canEdit =
+          editAdmin || editHours == 0 || createdAt == null ||
+            java.time.Duration.between(createdAt, java.time.ZonedDateTime.now()).toHours() < editHours
+        if (m.optLong("sender_id") == vm.userId && vm.userId > 0 && canEdit)
           ActionRow(R.drawable.ic_edit, "ویرایش") {
             vm.editing = m
             vm.reply = null
