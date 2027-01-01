@@ -528,6 +528,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
   fun allowed(perm: String) = isOwner || myPerms.optBoolean(perm)
   var title by remember(cid) { mutableStateOf(c.text("title")) }
   var slug by remember(cid) { mutableStateOf(c.text("slug")) }
+  var convBio by remember(cid) { mutableStateOf(c.text("bio")) }
+  var isContact by remember(cid) { mutableStateOf(false) }
   var public by remember(cid) { mutableStateOf(c.text("visibility") == "public") }
   var members by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
   var membersEnd by remember { mutableStateOf(false) }
@@ -562,6 +564,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         val peerId =
           members.firstOrNull { (it.optJSONObject("user")?.optLong("id") ?: 0) != vm.userId }
             ?.optJSONObject("user")?.optLong("id") ?: 0
+        isContact = vm.api.list("/contacts").any { it.optLong("id") == peerId }
         blocked =
           vm.api.list("/blocks").any {
             it.optLong("UserID") == peerId || it.optLong("user_id") == peerId
@@ -645,12 +648,47 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 peer.text("bio").ifBlank { "بیویی ثبت نشده است." },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clickable(enabled = peer.text("bio").isNotBlank()) {
+                  clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.text("bio")))
+                  vm.error = "بیو کپی شد ✓"
+                }.padding(horizontal = 12.dp, vertical = 4.dp),
               )
             }
+            if (!direct && c.text("bio").isNotBlank())
+              Text(
+                c.text("bio"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clickable {
+                  clipboard.setText(androidx.compose.ui.text.AnnotatedString(c.text("bio")))
+                  vm.error = "بیو کپی شد ✓"
+                }.padding(horizontal = 12.dp, vertical = 4.dp),
+              )
           }
         }
       }
       if (direct && peer != null) {
+        item {
+          Button(
+            onClick = {
+              vm.launch {
+                if (isContact) {
+                  vm.api.call("DELETE", "/contacts/${peer.optLong("id")}")
+                  isContact = false
+                  vm.error = "مخاطب حذف شد ✓"
+                } else {
+                  vm.api.call("POST", "/contacts", obj("identity" to peer.text("username")))
+                  isContact = true
+                  vm.error = "به مخاطبان اضافه شد ✓"
+                }
+                vm.contacts = vm.api.list("/contacts")
+              }
+            },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+            colors = if (isContact) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.error) else signalButtonColors(),
+          ) { Text(if (isContact) "حذف از مخاطبان" else "افزودن به مخاطبان") }
+        }
         item {
           Surface(
             shape = RoundedCornerShape(24.dp),
@@ -663,7 +701,10 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                 vm.error = "آیدی کپی شد"
               }
               InfoRow("شناسهٔ کاربری", peer.optLong("id").toString())
-              if (peer.text("bio").isNotBlank()) InfoRow("بیو", peer.text("bio"))
+              if (peer.text("bio").isNotBlank()) InfoRow("بیو", peer.text("bio")) {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(peer.text("bio")))
+                vm.error = "بیو کپی شد ✓"
+              }
             }
           }
         }
@@ -671,6 +712,8 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
       if (!direct && allowed("edit_info")) {
         item {
           Field(title, { title = it }, "عنوان")
+          Spacer(Modifier.height(10.dp))
+          Field(convBio, { if (it.length <= 500) convBio = it }, "بیو")
           Spacer(Modifier.height(10.dp))
           Field(slug, { slug = it }, "آیدی عمومی", error = rememberAvailability(vm, "conversation", slug, current = c.text("slug")))
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -686,6 +729,7 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                     "/conversations/$cid",
                     obj(
                       "title" to title,
+                      "bio" to convBio,
                       "slug" to slug,
                       "visibility" to if (public) "public" else "private",
                     ),
