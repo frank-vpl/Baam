@@ -76,6 +76,8 @@ type Conversation struct {
 	PeerLastSeen  *time.Time `gorm:"-" json:"peer_last_seen_at,omitempty"`
 	Pinned        bool       `gorm:"-" json:"pinned"`
 	PinnedAt      *time.Time `gorm:"-" json:"pinned_at,omitempty"`
+	Muted         bool       `gorm:"-" json:"muted"`
+	SoundMuted    bool       `gorm:"-" json:"sound_muted"`
 	// Deferred marks an ephemeral direct-chat view (id 0) that is not
 	// persisted yet; it becomes real on the first message sent through
 	// POST /conversations/direct/messages.
@@ -107,6 +109,9 @@ type Member struct {
 	Permissions    string     `gorm:"type:text" json:"permissions"`
 	ReadID         uint64     `json:"read_id"`
 	Muted          bool       `json:"muted"`
+	// SoundMuted silences only the in-app chat sound for this
+	// conversation (notifications still arrive); Muted silences both.
+	SoundMuted     bool       `json:"sound_muted"`
 	PinnedAt       *time.Time `json:"pinned_at,omitempty"`
 	ClearedUpTo    uint64     `json:"cleared_up_to"`
 	HiddenChat     bool       `json:"hidden_chat"`
