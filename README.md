@@ -27,7 +27,7 @@
 
 ## ✨ Features
 
-- 🎨 **Polished interface (0.2.6) — date separators above the first message of the day, broadcast-only channel composer hidden for plain members, correct system-bar layout on all sizes, Persian server errors, show/hide password, and message times in the device timezone; plus** — inline form errors, confirm dialogs for every destructive action, double-tap heart like/unlike, swipe-to-reply, date separators, voice waveform player, location/poll/file cards, fullscreen pinch-zoom image viewer, flush bottom navigation, light/dark/system theme, and fixed dark-theme button contrast
+- 🎨 **Polished interface (0.2.7) — date separators above the first message of the day, broadcast-only channel composer hidden for plain members, correct system-bar layout on all sizes, Persian server errors, show/hide password, and message times in the device timezone; plus** — inline form errors, confirm dialogs for every destructive action, double-tap heart like/unlike, swipe-to-reply, date separators, voice waveform player, location/poll/file cards, fullscreen pinch-zoom image viewer, flush bottom navigation, light/dark/system theme, and fixed dark-theme button contrast
 - 💬 **Private chats, groups, and channels** — public or private, public search, join by ID, and invite approval
 - 🖼️ **Full media support** — up to 4 images per message, video, voice, music, documents, and location, with captions
 - ↩️ Replies, forwarding, editing, delete for me/everyone, pinning, reactions, read ticks, and typing indicators
@@ -39,7 +39,7 @@
 - 🗄️ PostgreSQL or MariaDB — your choice
 - 📦 Offline Linux installation; Docker, systemd, and Nginx ready
 
-> The current version is **0.2.6**. End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
+> The current version is **0.2.7**. End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
 
 ## 🚀 Quick start
 
@@ -52,7 +52,7 @@ cd server
 go mod download
 go test ./...
 cd ..
-bash scripts/build-release.sh 0.2.6
+bash scripts/build-release.sh 0.2.7
 ```
 
 Build the Android app (JDK 17+, Android SDK 37):
