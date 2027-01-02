@@ -1904,7 +1904,6 @@ private data class TextLineGroup(val text: String, val rtl: Boolean, val base: I
 fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface, onLongClick: () -> Unit = {}, wide: Boolean = false, modifier: Modifier = Modifier) {
   val primary = if (color == Color.White) Color(0xFFBBD3FF) else SignalBlue
   val monoBg = color.copy(alpha = 0.18f)
-  val context = LocalContext.current
   var revealedSpoilers by remember(text) { mutableStateOf<Set<Int>>(emptySet()) }
   // Very long messages start collapsed: measuring/laying out thousands of
   // characters (often dozens of config links) inside a scrolling list is
@@ -1941,78 +1940,101 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
   val useIntrinsic = !wide && displayText.length <= 280 && groups.size <= 4
   Column(modifier.then(if (useIntrinsic) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())) {
     groups.forEach { group ->
-      val annotated =
-        remember(group, primary, monoBg, revealedSpoilers) {
-          cachedRichText(group.text, primary, monoBg, revealedSpoilers, group.base)
-        }
-      val currentAnnotated by rememberUpdatedState(annotated)
-      val currentRevealed by rememberUpdatedState(revealedSpoilers)
-      val currentOnMention by rememberUpdatedState(onMention)
-      val currentOnLongClick by rememberUpdatedState(onLongClick)
-      CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalLayoutDirection provides
-          if (group.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl
-          else androidx.compose.ui.unit.LayoutDirection.Ltr
-      ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-          // Plain holder, not snapshot state: writing layout results must
-          // not recompose the text that produced them.
-          val layoutHolder =
-            remember(group.text) {
-              arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1)
-            }
-          Text(
-            annotated,
-            style =
-              MaterialTheme.typography.bodyLarge.copy(
-                color = color,
-                textAlign = TextAlign.Start,
-                textDirection =
-                  if (group.rtl) androidx.compose.ui.text.style.TextDirection.Rtl
-                  else androidx.compose.ui.text.style.TextDirection.Ltr,
-              ),
-            onTextLayout = { layoutHolder[0] = it },
-            modifier = Modifier.pointerInput(group.text) {
-              detectTapGestures(
-                onLongPress = { currentOnLongClick() },
-                onTap = { pos ->
-                  val offset =
-                    layoutHolder[0]?.getOffsetForPosition(pos) ?: return@detectTapGestures
-                  val current = currentAnnotated
-                  current.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
-                    val key = it.item.toIntOrNull() ?: -1
-                    revealedSpoilers =
-                      if (key in currentRevealed) currentRevealed - key
-                      else currentRevealed + key
-                  }
-                    ?: current.getStringAnnotations("mono", offset, offset).firstOrNull()?.let {
-                      val clipboard =
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                      clipboard?.setPrimaryClip(
-                        android.content.ClipData.newPlainText("mono", it.item)
-                      )
-                      android.widget.Toast.makeText(context, "کپی شد ✓", android.widget.Toast.LENGTH_SHORT)
-                        .show()
-                    }
-                    ?: current.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
-                      runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item)))
-                      }
-                    }
-                    ?: current.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
-                      currentOnMention(it.item)
-                    }
-                },
-              )
-            },
-          )
-        }
+      key(group.base) {
+        LinkedTextGroup(
+          group = group,
+          primary = primary,
+          monoBg = monoBg,
+          color = color,
+          revealedSpoilers = revealedSpoilers,
+          onToggleSpoiler = { key ->
+            revealedSpoilers =
+              if (key in revealedSpoilers) revealedSpoilers - key else revealedSpoilers + key
+          },
+          onMention = onMention,
+          onLongClick = onLongClick,
+        )
       }
     }
     if (collapsible)
       TextButton(onClick = { expanded = !expanded }) {
         Text(if (expanded) "نمایش کمتر" else "نمایش کامل پیام", fontWeight = FontWeight.Bold)
       }
+  }
+}
+
+@Composable
+private fun LinkedTextGroup(
+  group: TextLineGroup,
+  primary: Color,
+  monoBg: Color,
+  color: Color,
+  revealedSpoilers: Set<Int>,
+  onToggleSpoiler: (Int) -> Unit,
+  onMention: (String) -> Unit,
+  onLongClick: () -> Unit,
+) {
+  val context = LocalContext.current
+  val annotated =
+    remember(group, primary, monoBg, revealedSpoilers) {
+      cachedRichText(group.text, primary, monoBg, revealedSpoilers, group.base)
+    }
+  val currentAnnotated by rememberUpdatedState(annotated)
+  val currentToggle by rememberUpdatedState(onToggleSpoiler)
+  val currentOnMention by rememberUpdatedState(onMention)
+  val currentOnLongClick by rememberUpdatedState(onLongClick)
+  CompositionLocalProvider(
+    androidx.compose.ui.platform.LocalLayoutDirection provides
+      if (group.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl
+      else androidx.compose.ui.unit.LayoutDirection.Ltr
+  ) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+      // Plain holder, not snapshot state: writing layout results must not
+      // recompose the text that produced them.
+      val layoutHolder =
+        remember(group.text) { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+      Text(
+        annotated,
+        style =
+          MaterialTheme.typography.bodyLarge.copy(
+            color = color,
+            textAlign = TextAlign.Start,
+            textDirection =
+              if (group.rtl) androidx.compose.ui.text.style.TextDirection.Rtl
+              else androidx.compose.ui.text.style.TextDirection.Ltr,
+          ),
+        onTextLayout = { layoutHolder[0] = it },
+        modifier = Modifier.pointerInput(group.text) {
+          detectTapGestures(
+            onLongPress = { currentOnLongClick() },
+            onTap = { pos ->
+              val offset = layoutHolder[0]?.getOffsetForPosition(pos) ?: return@detectTapGestures
+              val current = currentAnnotated
+              current.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
+                currentToggle(it.item.toIntOrNull() ?: -1)
+              }
+                ?: current.getStringAnnotations("mono", offset, offset).firstOrNull()?.let {
+                  val clipboard =
+                    context.getSystemService(android.content.ClipboardManager::class.java)
+                  clipboard?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("mono", it.item)
+                  )
+                  android.widget.Toast.makeText(context, "کپی شد ✓", android.widget.Toast.LENGTH_SHORT)
+                    .show()
+                }
+                ?: current.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
+                  runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item)))
+                  }
+                }
+                ?: current.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
+                  currentOnMention(it.item)
+                }
+            },
+          )
+        },
+      )
+    }
   }
 }
 
