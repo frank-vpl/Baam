@@ -139,7 +139,7 @@ function PaginatedViewers({ title, total, seed, fetchPage, emptyHeading, emptyTe
 
   function onScroll() {
     const el = scroller.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) loadRef.current();
+    if (!error && el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) loadRef.current();
   }
 
   // A page that still leaves the bottom in reach (short list, tall modal)

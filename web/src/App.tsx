@@ -212,7 +212,7 @@ function Shell({session,connect,onSignedOut,notice,lang,setLang,theme,setTheme}:
   },[session,m.synced]);
   // From a viewer's profile: close the overlays and open (or create) the
   // direct chat with that person.
-  function openDirect(user:User){setProfileUser(null);setReactionTarget(null);setStoryIndex(-1);if(!user.username)return;void m.newChat({kind:'direct',identity:user.username}).then(chat=>select(chat.id)).catch(m.error);}
+  function openDirect(user:User){setProfileUser(null);setReactionTarget(null);setStoryIndex(-1);setModal('');setTarget(null);if(!user.username)return;void m.newChat({kind:'direct',identity:user.username}).then(chat=>select(chat.id)).catch(m.error);}
   async function action(action:string,msg:Message){
     if(action==='reply'){if(chat&&(isBannedChat(chat)||(chat.kind==='channel'&&chat.can_post===false)))return;setReply(msg);setEdit(null);return;}
     if(action==='edit'){setEdit(msg);setReply(null);return;}

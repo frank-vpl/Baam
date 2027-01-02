@@ -214,10 +214,15 @@ fun allowedReactions(chat: JSONObject?): List<String> {
 /** Infinite scroll: auto-load the next page near the end of a lazy list. */
 @Composable
 fun InfiniteScrollEffect(state: LazyListState, itemCount: Int, onLoadMore: () -> Unit) {
-  LaunchedEffect(state, itemCount) {
+  val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+  val currentCount by rememberUpdatedState(itemCount)
+  LaunchedEffect(state) {
+    var wasNearEnd = false
     snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
       .collect { last ->
-        if (itemCount > 0 && last >= itemCount - 5) onLoadMore()
+        val nearEnd = currentCount > 0 && last >= currentCount - 5
+        if (nearEnd && !wasNearEnd) currentOnLoadMore()
+        wasNearEnd = nearEnd
       }
   }
 }

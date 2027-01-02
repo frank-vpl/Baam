@@ -16,6 +16,7 @@ test('normalizes like the server (trim, strip @, lowercase)', () => {
 test('validates the shared username pattern', () => {
   for (const ok of ['abc', 'Sami', '@Sami', 'a1_', 'hossein_pira', 'a'.repeat(32)]) assert.equal(isValidUsername(ok), true, ok);
   assert.match('Sami', new RegExp(`^${USERNAME_PATTERN}$`));
+  assert.match(' @Sami ', new RegExp(`^${USERNAME_PATTERN}$`));
   for (const bad of ['', 'ab', '1abc', '_abc', 'a-b', 'a b', 'نام', 'a'.repeat(33)]) assert.equal(isValidUsername(bad), false, bad);
 });
 

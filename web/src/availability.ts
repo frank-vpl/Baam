@@ -3,7 +3,7 @@
 // per kind (users vs conversation slugs) via GET /v1/availability; this
 // module holds the pure logic so it can be unit-tested without React.
 export type AvailabilityKind = 'user' | 'conversation';
-export const USERNAME_PATTERN = '[A-Za-z][A-Za-z0-9_]{2,31}';
+export const USERNAME_PATTERN = '\\s*@?[A-Za-z][A-Za-z0-9_]{2,31}\\s*';
 const USERNAME_RE = /^[a-z][a-z0-9_]{2,31}$/;
 // Same wording as the Android client.
 export const TAKEN_FA = 'این آیدی قبلاً گرفته شده است';
@@ -39,4 +39,9 @@ export function isTakenResponse(data: { available?: unknown; valid?: unknown } |
 export function isTakenError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /already in use|username unavailable|email or username unavailable/i.test(message);
+}
+
+export function isInvalidUsernameError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /invalid (username|slug)/i.test(message);
 }
