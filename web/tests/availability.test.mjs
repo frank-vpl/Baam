@@ -4,16 +4,18 @@ import ts from 'typescript';
 import { readFile } from 'node:fs/promises';
 const source = await readFile('src/availability.ts', 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { normalizeUsername, isValidUsername, shouldCheckAvailability, availabilityPath, isTakenResponse, isTakenError, TAKEN_FA } =
+const { normalizeUsername, isValidUsername, shouldCheckAvailability, availabilityPath, isTakenResponse, isTakenError, TAKEN_FA, USERNAME_PATTERN } =
   await import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'));
 
 test('normalizes like the server (trim, strip @, lowercase)', () => {
   assert.equal(normalizeUsername('  @Hossein_P '), 'hossein_p');
   assert.equal(normalizeUsername('baam'), 'baam');
+  assert.equal(normalizeUsername('Sami'), 'sami');
 });
 
 test('validates the shared username pattern', () => {
-  for (const ok of ['abc', 'a1_', 'hossein_pira', 'a'.repeat(32)]) assert.equal(isValidUsername(ok), true, ok);
+  for (const ok of ['abc', 'Sami', '@Sami', 'a1_', 'hossein_pira', 'a'.repeat(32)]) assert.equal(isValidUsername(ok), true, ok);
+  assert.match('Sami', new RegExp(`^${USERNAME_PATTERN}$`));
   for (const bad of ['', 'ab', '1abc', '_abc', 'a-b', 'a b', 'نام', 'a'.repeat(33)]) assert.equal(isValidUsername(bad), false, bad);
 });
 

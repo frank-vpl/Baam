@@ -769,9 +769,23 @@ func TestEditWindowDeletePurgeClearDeleteSelfChannelViewsSeenPage(t *testing.T) 
 		t.Fatal("conversation list must carry member_count=2")
 	}
 	h.call(h.two, "POST", fmt.Sprintf("/conversations/%d/read", ch), map[string]any{"message_id": post}, 200)
+	h.call(h.three, "POST", "/conversations/join", map[string]string{"slug": "views_test"}, 200)
+	h.call(h.three, "POST", fmt.Sprintf("/conversations/%d/read", ch), map[string]any{"message_id": post}, 200)
 	seen := h.call(h.one, "GET", fmt.Sprintf("/messages/%d/seen?limit=1", post), nil, 200)
 	if !bytes.Contains(seen, []byte("bob")) {
 		t.Fatalf("seen page must list reader: %s", seen)
+	}
+	var seenPage []map[string]any
+	_ = json.Unmarshal(seen, &seenPage)
+	if len(seenPage) != 1 {
+		t.Fatalf("seen first page wrong: %v", seenPage)
+	}
+	seenAfter := uint64(seenPage[0]["id"].(float64))
+	var seenPage2 []map[string]any
+	_ = json.Unmarshal(h.call(h.one, "GET",
+		fmt.Sprintf("/messages/%d/seen?limit=1&after=%d", post, seenAfter), nil, 200), &seenPage2)
+	if len(seenPage2) != 1 || uint64(seenPage2[0]["id"].(float64)) <= seenAfter {
+		t.Fatalf("seen pagination wrong: %v", seenPage2)
 	}
 }
 
@@ -1520,6 +1534,20 @@ func TestSharedIdentityNamespace(t *testing.T) {
 	if got := object(h.call("", "GET", "/availability?kind=user&value=free_name", nil, 200)); got["available"] != true {
 		t.Fatalf("free name must be available: %v", got)
 	}
+	// Uppercase is accepted and canonicalized: Sami registers as sami,
+	// then every casing is the same taken identity.
+	sami := object(h.call("", "POST", "/auth/register", map[string]string{
+		"email": "sami@example.org", "username": "Sami", "name": "Sami",
+		"password": "long-password-123"}, 200))
+	if user, _ := sami["user"].(map[string]any); user == nil || user["username"] != "sami" {
+		t.Fatalf("Sami must register as sami: %v", sami)
+	}
+	if got := object(h.call("", "GET", "/availability?kind=user&value=SAMI", nil, 200)); got["available"] != false {
+		t.Fatalf("SAMI must be taken after Sami registered: %v", got)
+	}
+	h.call("", "POST", "/auth/register", map[string]string{
+		"email": "bad@example.org", "username": "ab", "name": "Bad",
+		"password": "long-password-123"}, 400)
 	if got := object(h.call("", "GET", "/availability?kind=user&value=news_ch", nil, 200)); got["taken_by"] != "conversation" {
 		t.Fatalf("taken_by must name the namespace: %v", got)
 	}

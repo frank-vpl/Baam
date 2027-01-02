@@ -245,6 +245,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
   // every operation flipped the header to "در حال اتصال…").
   private var socketGeneration = 0
   private var disconnectGrace: Job? = null
+  private var refreshListsJob: Job? = null
+  private var refreshListsPending = false
+  private var inboxSyncJob: Job? = null
+  private var typingJob: Job? = null
   private val pendingSends = mutableMapOf<Long, Pair<String, String>>()
   val userId: Long
     get() = me?.optJSONObject("user")?.optLong("id") ?: 0
@@ -303,17 +307,30 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       chat.optLong("last_message_id"),
     )
 
-  /** Pinned first, then latest message/activity first. */
-  fun sortChats(list: List<JSONObject>): List<JSONObject> =
-    list
+  /** Pinned first, then latest message/activity first. Sort keys are
+   * computed once per chat, not parsed again on every comparison. */
+  fun sortChats(list: List<JSONObject>): List<JSONObject> {
+    data class Keyed(
+      val chat: JSONObject,
+      val pinned: Boolean,
+      val activity: Long,
+      val lastMessageId: Long,
+      val id: Long,
+    )
+    return list
       .filter { it.optLong("id") > 0 }
       .distinctBy { it.optLong("id") }
+      .map {
+        Keyed(it, it.optBoolean("pinned"), chatActivityMillis(it), chatLastMessageId(it), it.optLong("id"))
+      }
       .sortedWith(
-        compareByDescending<JSONObject> { it.optBoolean("pinned") }
-          .thenByDescending { chatActivityMillis(it) }
-          .thenByDescending { chatLastMessageId(it) }
-          .thenByDescending { it.optLong("id") }
+        compareByDescending<Keyed> { it.pinned }
+          .thenByDescending { it.activity }
+          .thenByDescending { it.lastMessageId }
+          .thenByDescending { it.id }
       )
+      .map { it.chat }
+  }
 
   private fun hiddenMap(): MutableMap<Long, Pair<Long, Long>> =
     api.store.hiddenChats
@@ -433,8 +450,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     launch {
       val body = if (register) obj("email" to email, "password" to password) else obj("identifier" to email, "password" to password)
       if (register) {
-        body.put("name", if (name.isBlank() || name == password) username else name)
-        body.put("username", username)
+        val normalizedUsername = normalizeUsernameId(username)
+        body.put("name", if (name.isBlank() || name == password) normalizedUsername else name)
+        body.put("username", normalizedUsername)
       }
       val result = api.json("POST", if (register) "/auth/register" else "/auth/login", body)
       api.store.token = result.text("token").ifBlank { error("پاسخ ورود نامعتبر است") }
@@ -443,7 +461,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
   private suspend fun signedIn() {
     me = api.json("GET", "/me").also { api.store.userId = it.optLong("id") }
-    refreshLists()
+    refreshLists(includeInvitations = true)
     connect()
     scheduleInbox(api.context)
     registerPush(api)
@@ -486,7 +504,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     launch { refreshLists() }
   }
 
-  suspend fun refreshLists() {
+  suspend fun refreshLists(includeInvitations: Boolean = false) {
     val filter = chatFilter
     val page = api.list("/conversations?filter=$filter&limit=30")
     // Filter switched mid-flight: the newer fetch owns the list/cursor.
@@ -496,11 +514,43 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (page.size < 30) pageEnded.add("chats:$filter")
     page.forEach { noteServerReactions(it) }
     chats = sortChats(filterHidden(page))
-    invitations = api.list("/invitations")
+    // Invitations do not change on message/reaction/read events; fetching
+    // them on every realtime refresh was pure overhead in busy chats.
+    if (includeInvitations) invitations = api.list("/invitations")
+  }
+
+  /**
+   * Coalesced chat-list refresh for realtime bursts: at most one fetch in
+   * flight, bursts collapse into one trailing fetch, and the UI is not
+   * rebuilt for every single event in a busy group.
+   */
+  fun scheduleRefreshLists() {
+    if (refreshListsJob?.isActive == true) {
+      refreshListsPending = true
+      return
+    }
+    refreshListsJob =
+      viewModelScope.launch {
+        delay(350)
+        do {
+          refreshListsPending = false
+          runCatching { refreshLists() }
+          if (refreshListsPending) delay(350)
+        } while (refreshListsPending)
+      }
+  }
+
+  private fun scheduleInboxSync() {
+    if (inboxSyncJob?.isActive == true) return
+    inboxSyncJob =
+      viewModelScope.launch {
+        delay(700)
+        runCatching { syncInbox(api) }
+      }
   }
 
   fun reload() = launch {
-    refreshLists()
+    refreshLists(includeInvitations = true)
     if (selected != null) refreshMessages()
   }
 
@@ -720,8 +770,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     if (newest > 0) {
       clearUnread(cid)
       runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to newest)) }
-      // Re-sync the list so the badge cannot resurrect from a stale fetch.
-      runCatching { refreshLists() }
+      // Coalesced list sync so the badge cannot resurrect from a stale
+      // fetch, without a full fetch on every message reload.
+      scheduleRefreshLists()
       clearUnread(cid)
     }
   }
@@ -736,7 +787,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
         val more = api.list("/conversations/$cid/messages?before=$before")
         if (selected?.optLong("id") == cid) {
           messages =
-            (messages + more).filter { it.optLong("id") > 0 }.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+            (messages + more).filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
           hasOlder = more.size == 30
         }
       } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1165,7 +1216,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
           obj(
             "kind" to kind,
             "title" to title,
-            "slug" to slug,
+            "slug" to normalizeUsernameId(slug),
             "visibility" to visibility,
             "identity" to identity,
           ),
@@ -1176,7 +1227,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
   fun join(slug: String) = launch {
-    val chat = api.json("POST", "/conversations/join", obj("slug" to slug))
+    val chat = api.json("POST", "/conversations/join", obj("slug" to normalizeUsernameId(slug)))
     refreshLists()
     selected = chat
     refreshMessages()
@@ -1401,10 +1452,18 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
       }
     }
     messages =
-      (messages.filterNot { it.optLong("id") == messageID } + listOfNotNull(updated))
-        .filter { it.optLong("id") > 0 }
-        .distinctBy { it.optLong("id") }
-        .sortedByDescending { it.optLong("id") }
+      if (updated == null) messages.filterNot { it.optLong("id") == messageID }
+      else {
+        val existing = messages.indexOfFirst { it.optLong("id") == messageID }
+        when {
+          existing >= 0 -> messages.toMutableList().also { it[existing] = updated }
+          // Newest-first list: a created message belongs at the head
+          // unless an even newer one already landed.
+          messages.firstOrNull()?.optLong("id")?.let { messageID > it } != false ->
+            listOf(updated) + messages
+          else -> (messages + updated).sortedByDescending { it.optLong("id") }
+        }
+      }
     if (created && updated != null) {
       clearUnread(cid)
       runCatching { api.call("POST", "/conversations/$cid/read", obj("message_id" to messageID)) }
@@ -1479,67 +1538,62 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
 
     val channel = selected?.text("kind") == "channel"
     var changed = false
-    val updated =
-      messages.map { m ->
-        val mid = m.optLong("id")
-        val counts = authoritative[mid]
-        // Cursor events cover everything up to the cursor; a bare view
-        // event covers only its own message.
-        val inRange =
-          counts != null ||
-            (readerId > 0L && m.optLong("sender_id") != readerId &&
-              (if (isViewEvent) mid == upTo else mid in 1..upTo))
-        if (!inRange) m
-        else {
-          val copy = JSONObject(m.toString())
-          var touched = false
-          if (counts?.first != null && counts.first!! > copy.optLong("views")) {
-            copy.put("views", counts.first)
-            touched = true
-          }
-          if (counts?.second != null && counts.second!! > copy.optLong("seen_count")) {
-            copy.put("seen_count", counts.second)
-            touched = true
-          }
-          // My own read/view is already in the loaded counts (the fetch
-          // that recorded it returned them); only authoritative counts
-          // from my own events may move them, never a local increment.
-          if (readerId > 0L && readerId != userId &&
-              readerId != m.optLong("sender_id") &&
-              (isViewEvent || mid in 1..upTo)) {
-            val seenBy = copy.optJSONArray("seen_by") ?: JSONArray()
-            val alreadyListed =
-              (0 until seenBy.length()).any {
-                seenBy.optJSONObject(it)?.optLong("id") == readerId
-              }
-            val key = "${selected?.optLong("id")}:$mid:$readerId"
-            if (!alreadyListed && key !in countedReaders) {
-              countedReaders.add(key)
-              if (countedReaders.size > 10000) countedReaders.clear()
-              // Only list readers we can name; an id-only row would show
-              // blank in the seen-by dialog (it refetches from server).
-              if (reader != null &&
-                  (reader.text("name").isNotBlank() || reader.text("username").isNotBlank())) {
-                seenBy.put(reader)
-                copy.put("seen_by", seenBy)
-              }
-              if (counts?.second == null)
-                copy.put(
-                  "seen_count",
-                  maxOf(copy.optLong("seen_count") + 1, seenBy.length().toLong()),
-                )
-              // A channel read implies a view (one per viewer, sender
-              // excluded) unless the event already gave the real count.
-              if ((channel || isViewEvent) && counts?.first == null)
-                copy.put("views", copy.optLong("views") + 1)
-              touched = true
+    // Mutate counters in place and publish a shallow list copy. The old
+    // code deep-copied every in-range message via JSONObject(m.toString())
+    // — serialize+parse of full bodies for the whole loaded history on
+    // every read event, on the main thread. MessageBubble receives
+    // seenCount/views as primitives, so only changed bubbles recompose.
+    for (m in messages) {
+      val mid = m.optLong("id")
+      val counts = authoritative[mid]
+      val inRange =
+        counts != null ||
+          (readerId > 0L && m.optLong("sender_id") != readerId &&
+            (if (isViewEvent) mid == upTo else mid in 1..upTo))
+      if (!inRange) continue
+      if (counts?.first != null && counts.first!! > m.optLong("views")) {
+        m.put("views", counts.first)
+        changed = true
+      }
+      if (counts?.second != null && counts.second!! > m.optLong("seen_count")) {
+        m.put("seen_count", counts.second)
+        changed = true
+      }
+      // My own read/view is already in the loaded counts; only
+      // authoritative counts from my own events may move them.
+      if (readerId > 0L && readerId != userId &&
+          readerId != m.optLong("sender_id") &&
+          (isViewEvent || mid in 1..upTo)) {
+        val key = "${selected?.optLong("id")}:$mid:$readerId"
+        if (key !in countedReaders) {
+          val seenBy = m.optJSONArray("seen_by") ?: JSONArray()
+          val alreadyListed =
+            (0 until seenBy.length()).any {
+              seenBy.optJSONObject(it)?.optLong("id") == readerId
             }
+          if (!alreadyListed) {
+            countedReaders.add(key)
+            if (countedReaders.size > 10000) countedReaders.clear()
+            if (reader != null &&
+                (reader.text("name").isNotBlank() || reader.text("username").isNotBlank())) {
+              seenBy.put(reader)
+              m.put("seen_by", seenBy)
+            }
+            if (counts?.second == null)
+              m.put(
+                "seen_count",
+                maxOf(m.optLong("seen_count") + 1, seenBy.length().toLong()),
+              )
+            if ((channel || isViewEvent) && counts?.first == null)
+              m.put("views", m.optLong("views") + 1)
+            changed = true
+          } else {
+            countedReaders.add(key)
           }
-          if (touched) changed = true
-          if (touched) copy else m
         }
       }
-    if (changed) messages = updated
+    }
+    if (changed) messages = messages.toList()
   }
 
   /** Story view count, in place on the loaded story list. */
@@ -1616,8 +1670,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                       // them; never reload messages for a read receipt.
                       applyReadOrView(e)
                       clearUnread(e.optLong("conversation_id"))
-                      refreshLists()
-                      clearUnread(e.optLong("conversation_id"))
+                      scheduleRefreshLists()
                     } else applyReadOrView(e)
                   }
                   // Channel/story view counts: in place only, no reload.
@@ -1636,7 +1689,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                       ?: selected?.takeIf { it.optLong("id") == cid }?.let {
                         removeChatLocally(it)
                       }
-                    runCatching { refreshLists() }
+                    scheduleRefreshLists()
                   }
                   "message.created",
                   "message.updated",
@@ -1648,8 +1701,9 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                     if (created) bumpChat(cid)
                     applyIncoming(e)
                     // Chat-list preview/unread/order must follow realtime
-                    // events even when another (or no) chat is open.
-                    refreshLists()
+                    // events even when another (or no) chat is open;
+                    // coalesced so a busy group does not refetch per event.
+                    scheduleRefreshLists()
                     if (created && chatSoundEnabled && mid > 0 && mid !in soundedMessageIds) {
                       // Sender from the event if present, else from the
                       // refreshed list preview / open messages. Never beep
@@ -1680,7 +1734,7 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                         soundedMessageIds.add(mid)
                       }
                     }
-                    runCatching { syncInbox(api) }
+                    scheduleInboxSync()
                   }
                   "reaction.created",
                   "reaction.updated",
@@ -1719,8 +1773,10 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                       )
                       bumpChat(cid)
                     }
-                    if (selected?.optLong("id") == cid) refreshMessages()
-                    refreshLists()
+                    // Patch the one reacted message instead of reloading
+                    // the whole history + chat list per reaction.
+                    if (selected?.optLong("id") == cid) applyIncoming(e)
+                    scheduleRefreshLists()
                   }
                   "invitation.created" -> invitations = api.list("/invitations")
                   "typing" -> {
@@ -1729,8 +1785,12 @@ class MessengerViewModel(app: Application) : AndroidViewModel(app) {
                         e.optLong("conversation_id") == selected?.optLong("id")
                     ) {
                       typing = "در حال نوشتن…"
-                      delay(2500)
-                      typing = ""
+                      typingJob?.cancel()
+                      typingJob =
+                        viewModelScope.launch {
+                          delay(2500)
+                          typing = ""
+                        }
                     }
                   }
                 }

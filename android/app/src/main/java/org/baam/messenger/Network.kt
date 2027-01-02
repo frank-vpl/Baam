@@ -317,10 +317,10 @@ fun persianServerError(raw: String, code: Int): String {
       "این آیدی قبلاً توسط کاربر، گروه یا کانال دیگری گرفته شده است"
     e.contains("email or username unavailable") || e.contains("value already in use") ->
       "این ایمیل یا آیدی قبلاً استفاده شده است"
+    e.contains("invalid username") || e.contains("invalid slug") -> UsernameIdErrorFa
     e.contains("invalid registration") || e.contains("password") ->
-      "اطلاعات ثبت‌نام معتبر نیست؛ رمز عبور باید حداقل ۱۰ کاراکتر باشد"
+      "اطلاعات ثبت‌نام معتبر نیست؛ آیدی باید ۳ تا ۳۲ کاراکتر انگلیسی و شروع با حرف باشد و رمز عبور حداقل ۱۰ کاراکتر"
     e.contains("invalid email") -> "ایمیل معتبر نیست"
-    e.contains("invalid username") || e.contains("invalid slug") -> "آیدی معتبر نیست"
     e.contains("invalid name") || e.contains("invalid title") -> "نام معتبر نیست"
     e.contains("access denied") || e.contains("permission denied") ||
       e.contains("chat permission denied") -> "اجازهٔ انجام این کار را ندارید"

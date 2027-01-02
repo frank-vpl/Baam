@@ -3,11 +3,15 @@
 // per kind (users vs conversation slugs) via GET /v1/availability; this
 // module holds the pure logic so it can be unit-tested without React.
 export type AvailabilityKind = 'user' | 'conversation';
-export const USERNAME_PATTERN = '[a-z][a-z0-9_]{2,31}';
+export const USERNAME_PATTERN = '[A-Za-z][A-Za-z0-9_]{2,31}';
 const USERNAME_RE = /^[a-z][a-z0-9_]{2,31}$/;
 // Same wording as the Android client.
 export const TAKEN_FA = 'این آیدی قبلاً گرفته شده است';
 export const TAKEN_EN = 'This username is already taken';
+export const USERNAME_HINT_FA = '۳ تا ۳۲ کاراکتر انگلیسی؛ با حرف شروع شود و فقط حرف، عدد یا _ داشته باشد. حروف بزرگ خودکار کوچک می‌شوند.';
+export const USERNAME_HINT_EN = '3–32 English characters, starting with a letter; letters, digits or _ only. Uppercase is stored lowercase.';
+export const USERNAME_INVALID_FA = 'آیدی معتبر نیست: ۳ تا ۳۲ کاراکتر انگلیسی، شروع با حرف و فقط حرف، عدد یا _';
+export const USERNAME_INVALID_EN = 'Invalid username: 3–32 English characters, starting with a letter, using letters, digits or _';
 
 // Mirrors the server's normalizeIdentity.
 export function normalizeUsername(value: string): string {

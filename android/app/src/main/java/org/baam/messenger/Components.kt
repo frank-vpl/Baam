@@ -39,6 +39,16 @@ data class AvailabilityCheck(val error: String? = null, val checking: Boolean = 
 
 private val availabilityIdRegex = Regex("^[a-z][a-z0-9_]{2,31}$")
 
+/** Canonical username/slug: trim, drop leading @, lowercase (Sami -> sami). */
+fun normalizeUsernameId(value: String): String =
+  value.trim().trimStart('@').trim().lowercase()
+
+fun isValidUsernameId(value: String): Boolean =
+  availabilityIdRegex.matches(normalizeUsernameId(value))
+
+const val UsernameIdErrorFa =
+  "آیدی معتبر نیست: ۳ تا ۳۲ کاراکتر انگلیسی، شروع با حرف و فقط حرف، عدد یا _؛ حروف بزرگ خودکار کوچک می‌شوند"
+
 /**
  * Debounced username/slug availability check. IDs are unique across users,
  * groups and channels, so both namespaces are always queried — an account's
@@ -57,8 +67,8 @@ fun rememberAvailability(
   current: String = "",
   server: String? = null,
 ): AvailabilityCheck {
-  val v = value.trim().lowercase()
-  val currentId = current.trim().lowercase()
+  val v = normalizeUsernameId(value)
+  val currentId = normalizeUsernameId(current)
   val needsCheck = v.isNotEmpty() && v != currentId && availabilityIdRegex.matches(v)
   // Last completed result, keyed by everything it was checked against, so a
   // stale result for an older value never unblocks or errors the new one.
@@ -264,7 +274,7 @@ fun presenceLabel(online: Boolean, lastSeenRaw: String): String {
 /** Short human snippet of a message, for quotes and previews. */
 fun messageSnippet(m: JSONObject): String {
   val text = m.text("body").ifBlank { m.text("caption") }
-  if (text.isNotBlank()) return text
+  if (text.isNotBlank()) return if (text.length > 240) text.take(240).trimEnd() + "…" else text
   return when (m.text("kind")) {
     "image" -> "🖼 عکس"
     "video" -> "🎬 ویدیو"
@@ -417,11 +427,20 @@ fun ImageViewerDialog(
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+      val imageRequest =
+        remember(media.optLong("id"), vm.api.store.token) {
+          ImageRequest.Builder(context)
+            .data(vm.api.mediaUrl(media.optLong("id")))
+            .addHeader("Authorization", "Bearer " + vm.api.store.token)
+            .memoryCacheKey("media-${media.optLong("id")}-full")
+            .diskCacheKey("media-${media.optLong("id")}")
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+        }
       AsyncImage(
-        ImageRequest.Builder(context)
-          .data(vm.api.mediaUrl(media.optLong("id")))
-          .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .build(),
+        imageRequest,
         contentDescription = media.text("name").ifBlank { "عکس" },
         contentScale = ContentScale.Fit,
         modifier =

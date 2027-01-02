@@ -29,6 +29,8 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
   const countedViews=useRef<Set<string>>(new Set());
   const queueWrites=useRef<Promise<void>>(Promise.resolve());
   const reactChains=useRef(new Map<number,Promise<void>>());
+  const syncState=useRef({running:false,pending:false,pendingFull:false});
+  const socketOpen=useRef(false);
   function updateQueue(change:(items:Pending[])=>Pending[]){
     const operation=queueWrites.current.then(async()=>{
       if(!active.current)return;
@@ -120,8 +122,10 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
     // A realtime view/seen patch may be newer than this page: counts only
     // grow, so a fetch must never move them backwards on screen.
     const known=new Map(prev.map(m=>[m.id,m]));
-    const fresh=(xs??[]).map(message=>{const old=known.get(message.id);return {...message,pinned:pinIds.has(message.id),
-      views:Math.max(message.views??0,old?.views??0),seen_count:Math.max(message.seen_count??0,old?.seen_count??0)};}).sort((a,b)=>a.id-b.id);
+    const fresh=(xs??[]).map(message=>{const old=known.get(message.id);const next={...message,pinned:pinIds.has(message.id),
+      views:Math.max(message.views??0,old?.views??0),seen_count:Math.max(message.seen_count??0,old?.seen_count??0)};
+      // Preserve identity for unchanged messages so memoized bubbles skip.
+      return old&&JSON.stringify(old)===JSON.stringify(next)?old:next;}).sort((a,b)=>a.id-b.id);
     setMore(x=>({...x,[cid]:older?fresh.length===100:x[cid]??fresh.length===100}));
     setLoadedChats(x=>x[cid]?x:{...x,[cid]:true});
     setData(d=>{
@@ -161,7 +165,7 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
       if(active.current)setData(d=>({...d,chats:d.chats.map(c=>c.id===cid?{...c,unread_count:0}:c)}));
     }
   },[call,session,removeChatLocally]);
-  const sync=useCallback(async(full=false)=>{
+  const syncOnce=useCallback(async(full=false)=>{
     if(!session)return;
     if(!navigator.onLine){setSynced(true);return;}
     if(document.visibilityState==='hidden')return;
@@ -184,6 +188,17 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
       }
     }catch(e){setSynced(true);error(e);}
   },[call,session,fetchMessages]);
+  // Coalesce sync bursts (busy group socket events + polling): one sync in
+  // flight, at most one trailing sync, full flag preserved.
+  const sync=useCallback(async(full=false)=>{
+    const state=syncState.current;
+    if(state.running){state.pending=true;state.pendingFull=state.pendingFull||full;return;}
+    state.running=true;
+    try{
+      let nextFull=full;
+      do{state.pending=false;state.pendingFull=false;await syncOnce(nextFull);nextFull=state.pendingFull;}while(state.pending);
+    }finally{state.running=false;}
+  },[syncOnce]);
   // Swap a local-only pending chat for its real server conversation once the
   // first message creates it: messages, draft, selection and pin carry over.
   function remapChat(tempId:number,real:Chat){
@@ -253,7 +268,11 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
     if(!hydrated || !session)return;
     void sync(true);void process();
     let ticks=0;
-    const interval=setInterval(()=>{if(document.visibilityState==='visible'){void sync(++ticks%5===0);void process();}},8000);
+    const interval=setInterval(()=>{if(document.visibilityState==='visible'){ticks++;void process();
+      // Socket is the live path; polling is only a safety net. With the
+      // socket open, sync every ~32s instead of refetching chats+100
+      // messages every 8s.
+      if(!socketOpen.current||ticks%4===0)void sync(ticks%20===0);}},8000);
     const resume=()=>{if(navigator.onLine){void sync(true);void process();}else setStatus('offline');};
     window.addEventListener('online',resume);window.addEventListener('offline',resume);document.addEventListener('visibilitychange',resume);
     // View/seen socket events patch counts into the messages already on
@@ -310,12 +329,14 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
       return true;
     };
     // Browser sockets authenticate via a subprotocol; older servers use REST resync.
-    let cancelled=false,retries=0,reconnect:ReturnType<typeof setTimeout>|undefined;
+    let cancelled=false,retries=0,reconnect:ReturnType<typeof setTimeout>|undefined,syncTimer:ReturnType<typeof setTimeout>|undefined,syncFull=false;
+    const scheduleSync=(full=false)=>{syncFull=syncFull||full;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{const f=syncFull;syncFull=false;void sync(f);},350);};
     const connect=()=>{
       if(cancelled||!navigator.onLine)return;
       try{
         const url=new URL(`${session.server}/v1/socket`);url.protocol=url.protocol==='https:'?'wss:':'ws:';
         const ws=new WebSocket(url,['baam','baam-auth.'+session.token]);socket.current=ws;
+        ws.onopen=()=>{socketOpen.current=true;};
         ws.onmessage=e=>{
           try{const event=JSON.parse(e.data);
             if(event.type==='ready'){retries=0;void sync(true);}
@@ -323,24 +344,24 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
               const cid=Number(event.conversation_id)||0;
               if(cid)setData(d=>({...d,chats:d.chats.map(c=>c.id===cid?markChatBanned(c):c)}));
               if(cid===current.current)notice(bannedNoticeBilingual(ref.current.chats.find(c=>c.id===cid)?.kind));
-              void sync(false);
+              scheduleSync(false);
             }
             else if(typeof event.type==='string'&&/unban/i.test(event.type)){
               const cid=Number(event.conversation_id)||0;
               if(cid)setData(d=>({...d,chats:d.chats.map(c=>c.id===cid?clearChatBanned(c):c)}));
-              void sync(false);
+              scheduleSync(false);
             }
             else if(event.type==='typing'&&event.user_id!==session.user.id&&event.conversation_id===current.current){setTyping(event.conversation_id);clearTimeout(timer.current);timer.current=setTimeout(()=>setTyping(null),3500);}
-            else if(isViewSeenEvent(event)){if(!applyCountEvent(event))void sync(false);}
-            else if(event.type!=='typing')void sync(event.type==='invitation.created');
+            else if(isViewSeenEvent(event)){if(!applyCountEvent(event))scheduleSync(false);}
+            else if(event.type!=='typing')scheduleSync(event.type==='invitation.created');
           }catch{/* Ignore unknown future event shapes. */}
         };
-        ws.onclose=()=>{if(!cancelled)reconnect=setTimeout(connect,Math.min(60000,3000*2**retries++));};
+        ws.onclose=()=>{socketOpen.current=false;if(!cancelled)reconnect=setTimeout(connect,Math.min(60000,3000*2**retries++));};
         ws.onerror=()=>ws.close();
       }catch{reconnect=setTimeout(connect,60000);}
     };
     connect();
-    return ()=>{cancelled=true;clearTimeout(reconnect);clearInterval(interval);socket.current?.close();window.removeEventListener('online',resume);window.removeEventListener('offline',resume);document.removeEventListener('visibilitychange',resume);};
+    return ()=>{cancelled=true;socketOpen.current=false;clearTimeout(reconnect);clearTimeout(syncTimer);clearInterval(interval);socket.current?.close();window.removeEventListener('online',resume);window.removeEventListener('offline',resume);document.removeEventListener('visibilitychange',resume);};
   },[hydrated,session,sync,process]);
   useEffect(()=>{if(session&&selected&&selected>0&&hydrated)void fetchMessages(selected).catch(error);},[selected,hydrated,session,fetchMessages]);
   async function send(cid:number,payload:Record<string,unknown>) {
@@ -371,7 +392,8 @@ export function useMessenger(session:Session|null,notice:(message:string)=>void)
         setData(d=>({...d,messages:{...d.messages,[message.conversation_id]:(d.messages[message.conversation_id]??[]).map(m=>m.id===message.id?{...m,reactions:toggleReaction(m.reactions,String(value??''))}:m)}}));
         try{await call(`/messages/${message.id}/reaction`,'PUT',{emoji:value});}
         catch(e){await fetchMessages(message.conversation_id).catch(()=>{});if(!(e instanceof ApiError&&e.status===404))throw e;return;}
-        await fetchMessages(message.conversation_id);
+        // Optimistic toggle is authoritative enough; the coalesced socket
+        // sync reconciles counts without refetching 100 messages per tap.
       };
       const chained=(reactChains.current.get(message.id)??Promise.resolve()).then(run,run);
       reactChains.current.set(message.id,chained.catch(()=>{}));

@@ -453,8 +453,7 @@ fun AuthScreen(vm: MessengerViewModel) {
   val usernameError =
     when {
       username.isBlank() -> "آیدی را وارد کنید"
-      !Regex("^[a-z][a-z0-9_]{2,31}$").matches(username.trim()) ->
-        "آیدی باید انگلیسی باشد؛ با حرف شروع شود و حداقل ۳ کاراکتر داشته باشد"
+      !isValidUsernameId(username) -> UsernameIdErrorFa
       else -> null
     }
   fun shown(error: String?, value: String) =
@@ -529,7 +528,7 @@ fun AuthScreen(vm: MessengerViewModel) {
       Field(
         username,
         { username = it },
-        "آیدی انگلیسی؛ حداقل ۳ کاراکتر",
+        "آیدی انگلیسی؛ ۳ تا ۳۲ کاراکتر",
         error = shown(usernameError, username) ?: usernameTaken,
       )
     }
@@ -718,16 +717,33 @@ fun initials(name: String): String {
 }
 
 /** Server timestamps are UTC; show them in the device timezone. */
-fun parseServerTime(raw: String): java.time.ZonedDateTime? =
-  runCatching {
-    java.time.OffsetDateTime.parse(raw).atZoneSameInstant(java.time.ZoneId.systemDefault())
-  }.getOrNull()
-    ?: runCatching {
-      java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault())
-    }.getOrNull()
+private val serverTimeCache =
+  object : LinkedHashMap<String, java.time.ZonedDateTime?>(512, 0.75f, true) {
+    override fun removeEldestEntry(
+      eldest: MutableMap.MutableEntry<String, java.time.ZonedDateTime?>?
+    ): Boolean = size > 512
+  }
+private val timeFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
 
-fun timeLabel(raw: String): String =
-  parseServerTime(raw)?.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) ?: ""
+fun parseServerTime(raw: String): java.time.ZonedDateTime? {
+  if (raw.isBlank()) return null
+  synchronized(serverTimeCache) {
+    if (serverTimeCache.containsKey(raw)) return serverTimeCache[raw]
+  }
+  val parsed =
+    runCatching {
+        java.time.OffsetDateTime.parse(raw).atZoneSameInstant(java.time.ZoneId.systemDefault())
+      }
+      .getOrNull()
+      ?: runCatching {
+          java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault())
+        }
+        .getOrNull()
+  synchronized(serverTimeCache) { serverTimeCache[raw] = parsed }
+  return parsed
+}
+
+fun timeLabel(raw: String): String = parseServerTime(raw)?.format(timeFormatter) ?: ""
 
 @Composable
 fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
@@ -742,16 +758,29 @@ fun Avatar(vm: MessengerViewModel, name: String, id: Long = 0, size: Int = 52) {
       fontWeight = FontWeight.SemiBold,
       fontSize = (size * 0.38f).sp,
     )
-    if (id > 0)
+    if (id > 0) {
+      val density = androidx.compose.ui.platform.LocalDensity.current
+      val px = with(density) { size.dp.roundToPx() }.coerceAtLeast(1)
+      val imageRequest =
+        remember(id, px, vm.api.store.token) {
+          ImageRequest.Builder(context)
+            .data(vm.api.mediaUrl(id))
+            .addHeader("Authorization", "Bearer " + vm.api.store.token)
+            .size(px, px)
+            .memoryCacheKey("avatar-$id-$px")
+            .diskCacheKey("media-$id")
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+        }
       AsyncImage(
-        ImageRequest.Builder(context)
-          .data(vm.api.mediaUrl(id))
-          .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .build(),
+        imageRequest,
         contentDescription = "تصویر $name",
         modifier = Modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
       )
+    }
   }
 }
 
@@ -1433,6 +1462,10 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
     if (kind != "direct") rememberAvailability(vm, "conversation", slug)
     else AvailabilityCheck()
   val slugTaken = slugAvailability.error
+  val slugError =
+    if (kind != "direct" && (public || slug.isNotBlank()) && !isValidUsernameId(slug))
+      UsernameIdErrorFa
+    else slugTaken
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
@@ -1464,7 +1497,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
         }
         else {
           Field(title, { title = it }, "عنوان")
-          Field(slug, { slug = it }, "آیدی انگلیسی", error = slugTaken)
+          Field(slug, { slug = it }, "آیدی انگلیسی؛ ۳ تا ۳۲ کاراکتر", error = slugError)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(public, { public = it }, colors = signalCheckboxColors())
             Text("عمومی")
@@ -1475,7 +1508,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
     confirmButton = {
       Button(
         onClick = {
-          if (slugTaken == null && !slugAvailability.checking) {
+          if (slugError == null && !slugAvailability.checking) {
             if (kind == "direct") {
               preview?.let { vm.openPendingDirect(it, identity.trim()) }
             } else {
@@ -1485,7 +1518,7 @@ fun CreateChatDialog(vm: MessengerViewModel, onDismiss: () -> Unit) {
           }
         },
         enabled =
-          slugTaken == null && !slugAvailability.checking && (kind != "direct" || preview != null),
+          slugError == null && !slugAvailability.checking && (kind != "direct" || preview != null),
         shape = RoundedCornerShape(20.dp),
         colors = signalButtonColors(),
       ) {
@@ -1650,6 +1683,8 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
     BackHandler { editing = false }
     val usernameAvailability =
       rememberAvailability(vm, "user", username, current = user.text("username"))
+    val usernameError =
+      if (!isValidUsernameId(username)) UsernameIdErrorFa else usernameAvailability.error
     Column(
       Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1672,7 +1707,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Field(name, { name = it }, "نام نمایشی")
           CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Field(username, { username = it }, "آیدی (@ سمت چپ)", error = usernameAvailability.error)
+            Field(username, { username = it }, "آیدی (@ سمت چپ)", error = usernameError)
           }
           Field(bio, { if (it.length <= 200) bio = it }, "بیو")
           Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1688,12 +1723,12 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
         Text(profileError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
       Button(
         onClick = {
-          if (usernameAvailability.error != null || usernameAvailability.checking)
+          if (usernameError != null || usernameAvailability.checking)
             return@Button
           profileMessage = ""; profileError = ""
           vm.launch {
             try {
-              vm.api.call("PATCH", "/me", obj("name" to name, "username" to username, "allow_invites" to invites, "bio" to bio))
+              vm.api.call("PATCH", "/me", obj("name" to name, "username" to normalizeUsernameId(username), "allow_invites" to invites, "bio" to bio))
               vm.me = vm.api.json("GET", "/me")
               android.widget.Toast.makeText(cacheContext, "پروفایل با موفقیت ذخیره شد ✓", android.widget.Toast.LENGTH_SHORT).show()
               editing = false
@@ -1702,7 +1737,7 @@ fun ProfileScreen(vm: MessengerViewModel, onAdmin: () -> Unit, themeMode: String
             }
           }
         },
-        enabled = usernameAvailability.error == null && !usernameAvailability.checking,
+        enabled = usernameError == null && !usernameAvailability.checking,
         modifier = Modifier.fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(27.dp),
         colors = signalButtonColors(),

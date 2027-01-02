@@ -252,7 +252,16 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
         }
       }
     val visibleMessages =
-      vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+      remember(vm.messages) {
+        vm.messages.filter { it.optLong("id") > 0 }.distinctBy { it.optLong("id") }
+      }
+    val messagesById =
+      remember(visibleMessages) { visibleMessages.associateBy { it.optLong("id") } }
+    val messageDates =
+      remember(visibleMessages) {
+        visibleMessages.map { parseServerTime(it.text("created_at"))?.toLocalDate() }
+      }
+    val chatKind = chat?.text("kind").orEmpty()
     LaunchedEffect(vm.jumpTarget, visibleMessages.size) {
       val target = vm.jumpTarget
       if (target > 0) {
@@ -307,14 +316,28 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
     }
     val newestId = visibleMessages.firstOrNull()?.optLong("id") ?: 0L
     val newBelow =
-      if (newestId in 1..dismissedThroughId) 0
-      else
-        (if (scrolledUp && newestSeenId > 0)
-          visibleMessages.count {
-            it.optLong("id") > maxOf(newestSeenId, dismissedThroughId) &&
-              it.optLong("sender_id") != vm.userId
+      remember(
+        visibleMessages,
+        scrolledUp,
+        newestSeenId,
+        dismissedThroughId,
+        openingUnread,
+        vm.userId,
+      ) {
+        if (newestId in 1..dismissedThroughId) 0
+        else {
+          var count = openingUnread.toInt()
+          if (scrolledUp && newestSeenId > 0) {
+            val threshold = maxOf(newestSeenId, dismissedThroughId)
+            // Newest-first: only the prefix past the threshold can count.
+            for (message in visibleMessages) {
+              if (message.optLong("id") <= threshold) break
+              if (message.optLong("sender_id") != vm.userId) count++
+            }
           }
-        else 0) + openingUnread.toInt()
+          count
+        }
+      }
     val chatScope = rememberCoroutineScope()
     Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
@@ -325,21 +348,28 @@ fun ChatScreen(vm: MessengerViewModel, onBack: () -> Unit, onInfo: () -> Unit) {
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       val visible = visibleMessages
-      itemsIndexed(visible, key = { _, it -> it.optLong("id") }) { index, m ->
+      itemsIndexed(
+        visible,
+        key = { _, it -> it.optLong("id") },
+        contentType = { _, it ->
+          it.text("kind") + if ((it.optJSONArray("media")?.length() ?: 0) > 0) ":media" else ""
+        },
+      ) { index, m ->
         val older = visible.getOrNull(index + 1)
         // Explicit Column: with reverseLayout the LazyColumn would otherwise
         // stack an item's children bottom-to-top, putting the date separator
         // below the first message of the day instead of above it.
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          if (
-            older == null ||
-              parseServerTime(older.text("created_at"))?.toLocalDate() !=
-                parseServerTime(m.text("created_at"))?.toLocalDate()
-          )
+          if (older == null || messageDates.getOrNull(index + 1) != messageDates.getOrNull(index))
             DateSeparator(m.text("created_at"))
           MessageBubble(
             vm,
             m,
+            quoted = m.optLong("reply_id").takeIf { it > 0 }?.let { messagesById[it] },
+            chatKind = chatKind,
+            highlighted = vm.highlightId == m.optLong("id") && m.optLong("id") > 0,
+            seenCount = m.optInt("seen_count"),
+            views = m.optLong("views"),
             onActions = { chosen = m },
             onDownload = { media ->
               pendingDownload = media
@@ -794,22 +824,23 @@ fun AttachAction(icon: Int, label: String, color: Color, onClick: () -> Unit) {
 fun MessageBubble(
   vm: MessengerViewModel,
   m: JSONObject,
+  quoted: JSONObject? = null,
+  chatKind: String = "",
+  highlighted: Boolean = false,
+  seenCount: Int = m.optInt("seen_count"),
+  views: Long = m.optLong("views"),
   onActions: () -> Unit,
   onDownload: (JSONObject) -> Unit,
 ) {
   val mine = m.optLong("sender_id") == vm.userId && vm.userId > 0
-  val highlighted = vm.highlightId == m.optLong("id") && m.optLong("id") > 0
-  val bubbleColor by
-    androidx.compose.animation.animateColorAsState(
-      targetValue =
-        when {
-          highlighted -> Color(0xFFFFB300)
-          mine -> SignalBlue
-          else -> MaterialTheme.colorScheme.secondaryContainer
-        },
-      animationSpec = tween(350),
-      label = "highlight",
-    )
+  // No per-bubble color animation state: dozens of visible bubbles used to
+  // each own an Animatable even when nothing was highlighted.
+  val bubbleColor =
+    when {
+      highlighted -> Color(0xFFFFB300)
+      mine -> SignalBlue
+      else -> MaterialTheme.colorScheme.secondaryContainer
+    }
   val contentColor =
     if (highlighted) Color.Black
     else if (mine) Color.White
@@ -826,16 +857,18 @@ fun MessageBubble(
       RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 5.dp)
     else
       RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 5.dp, bottomStart = 20.dp)
-  val reactions = m.optJSONArray("reactions")?.objects().orEmpty()
+  val reactions = remember(m) { m.optJSONArray("reactions")?.objects().orEmpty() }
+  val mediaItems = remember(m) { m.optJSONArray("media")?.objects().orEmpty() }
+  val sender = remember(m) { m.optJSONObject("sender") }
+  val body = remember(m) { m.text("body") }
+  val caption = remember(m) { m.text("caption") }
+  val kind = remember(m) { m.text("kind") }
+  val myReaction = vm.myReactionOn(m)
   val haptics = LocalHapticFeedback.current
   val density = LocalDensity.current
   var heartTick by remember(m.optLong("id")) { mutableIntStateOf(0) }
   var showSeenBy by remember(m.optLong("id")) { mutableStateOf(false) }
   var senderProfile by remember(m.optLong("id")) { mutableStateOf<JSONObject?>(null) }
-  var seenReaders by remember(m.optLong("id")) {
-    mutableStateOf(m.optJSONArray("seen_by")?.objects().orEmpty())
-  }
-  var seenLoading by remember(m.optLong("id")) { mutableStateOf(false) }
   var showReactionViewers by remember(m.optLong("id")) { mutableStateOf(false) }
   val heartScale = remember { Animatable(0f) }
   LaunchedEffect(heartTick) {
@@ -862,13 +895,15 @@ fun MessageBubble(
   val thresholdPx = with(density) { 64.dp.toPx() }
   val maxDragPx = with(density) { 96.dp.toPx() }
   Box(Modifier.fillMaxWidth()) {
-    if (dragX > 8f)
-      Box(
+    // Always composed; alpha is read in graphicsLayer (draw phase), so a
+    // swipe does not recompose the whole (possibly huge) bubble per frame.
+    Box(
         Modifier.align(replyIconAlignment)
           .padding(horizontal = 6.dp)
           .size(38.dp)
+          .graphicsLayer { alpha = (dragX / thresholdPx).coerceIn(0f, 1f) }
           .clip(CircleShape)
-          .background(SignalBlue.copy(alpha = (dragX / thresholdPx).coerceIn(0f, 1f))),
+          .background(SignalBlue),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
@@ -940,7 +975,6 @@ fun MessageBubble(
               Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              val sender = m.optJSONObject("sender")
               if (!mine && sender != null)
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
@@ -980,7 +1014,6 @@ fun MessageBubble(
                     )
                   }
                 if (!m.isNull("reply_id")) {
-                  val quoted = vm.messages.firstOrNull { it.optLong("id") == m.optLong("reply_id") }
                   Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = contentColor.copy(alpha = 0.14f),
@@ -1023,37 +1056,37 @@ fun MessageBubble(
                     }
                   }
                 }
-                when (m.text("kind")) {
+                when (kind) {
                   "location" -> LocationCard(vm, m, contentColor)
                   "poll" -> PollCard(vm, m, contentColor)
                   else -> {
-                    if (m.text("body").isNotBlank())
+                    if (body.isNotBlank())
                       LinkedText(
-                        m.text("body"),
+                        body,
                         vm::mention,
                         contentColor,
                         onActions,
                         modifier =
                           Modifier.align(
-                            if (lineIsRtl(m.text("body").lineSequence().firstOrNull().orEmpty()))
+                            if (lineIsRtl(body.lineSequence().firstOrNull().orEmpty()))
                               Alignment.Start
                             else Alignment.End
                           ),
                       )
                   }
                 }
-                m.optJSONArray("media")?.objects()?.forEach { media ->
+                mediaItems.forEach { media ->
                   MediaTile(vm, media, onDownload, contentColor)
                 }
-                if (m.text("caption").isNotBlank())
+                if (caption.isNotBlank())
                   LinkedText(
-                    m.text("caption"),
+                    caption,
                     vm::mention,
                     contentColor,
                     onActions,
                     modifier =
                       Modifier.align(
-                        if (lineIsRtl(m.text("caption").lineSequence().firstOrNull().orEmpty()))
+                        if (lineIsRtl(caption.lineSequence().firstOrNull().orEmpty()))
                           Alignment.Start
                         else Alignment.End
                       ),
@@ -1070,14 +1103,13 @@ fun MessageBubble(
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.75f),
                   )
-                val time = timeLabel(m.text("created_at"))
+                val time = remember(m) { timeLabel(m.text("created_at")) }
                 if (time.isNotBlank())
                   Text(
                     time,
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.75f),
                   )
-                val chatKind = vm.selected?.text("kind").orEmpty()
                 if (chatKind == "channel")
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1090,12 +1122,12 @@ fun MessageBubble(
                       modifier = Modifier.size(15.dp),
                     )
                     Text(
-                      compactCount(m.optLong("views")),
+                      compactCount(views),
                       style = MaterialTheme.typography.labelSmall,
                       color = contentColor.copy(alpha = 0.75f),
                     )
                   }
-                if (chatKind == "group" && !mine && m.optInt("seen_count") > 0)
+                if (chatKind == "group" && !mine && seenCount > 0)
                   Row(
                     Modifier.clickable { showSeenBy = true },
                     verticalAlignment = Alignment.CenterVertically,
@@ -1108,13 +1140,12 @@ fun MessageBubble(
                       modifier = Modifier.size(15.dp),
                     )
                     Text(
-                      compactCount(m.optLong("seen_count")),
+                      compactCount(seenCount.toLong()),
                       style = MaterialTheme.typography.labelSmall,
                       color = contentColor.copy(alpha = 0.75f),
                     )
                   }
                 if (mine && chatKind != "channel") {
-                  val seenCount = m.optInt("seen_count")
                   if (seenCount > 0)
                     Row(
                       Modifier.clickable { showSeenBy = true },
@@ -1145,16 +1176,19 @@ fun MessageBubble(
               }
             }
           }
-          if (heartScale.value > 0f)
-            Icon(
-              painterResource(R.drawable.ic_heart),
-              contentDescription = null,
-              tint = Color(0xFFE0245E),
-              modifier =
-                Modifier.align(Alignment.Center)
-                  .size(72.dp)
-                  .graphicsLayer(scaleX = heartScale.value, scaleY = heartScale.value),
-            )
+          Icon(
+            painterResource(R.drawable.ic_heart),
+            contentDescription = null,
+            tint = Color(0xFFE0245E),
+            modifier =
+              Modifier.align(Alignment.Center)
+                .size(72.dp)
+                .graphicsLayer {
+                  scaleX = heartScale.value
+                  scaleY = heartScale.value
+                  alpha = if (heartScale.value > 0f) 1f else 0f
+                },
+          )
         }
         // Reaction chips sit in normal flow below the bubble (same
         // corner as before), so they can never cover the time /
@@ -1170,7 +1204,7 @@ fun MessageBubble(
             reactions.forEach { r ->
               val isMine =
                 r.optBoolean("mine") ||
-                  vm.myReactionOn(m) == (if (r.text("emoji") == "❤️") "❤" else r.text("emoji"))
+                  myReaction == (if (r.text("emoji") == "❤️") "❤" else r.text("emoji"))
               Surface(
                 shape = RoundedCornerShape(14.dp),
                 color =
@@ -1182,7 +1216,7 @@ fun MessageBubble(
                     // opens who reacted (also in the message actions).
                     onClick = { vm.reactEmoji(m, r.text("emoji")) },
                     onLongClick = {
-                      if (vm.selected?.text("kind") == "group") {
+                      if (chatKind == "group") {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         showReactionViewers = true
                       }
@@ -1202,63 +1236,137 @@ fun MessageBubble(
     }
   }
   senderProfile?.let { user -> UserProfileDialog(vm, user) { senderProfile = null } }
-  if (showSeenBy)
-    AlertDialog(
-      onDismissRequest = { showSeenBy = false },
-      shape = RoundedCornerShape(28.dp),
-      title = { Text("سین‌شده توسط") },
-      text = {
-        if (seenReaders.isEmpty()) Text("هنوز کسی این پیام را ندیده است.")
-        else
-          Column(
-            Modifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            seenReaders.forEach { reader ->
-              Row(
-                Modifier.fillMaxWidth()
-                  .clickable {
-                    showSeenBy = false
-                    senderProfile = reader
-                  }
-                  .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Avatar(vm, reader.text("name"), reader.optLong("avatar_id"), 40)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                  Text(
-                    reader.text("name").ifBlank { reader.text("username") },
-                    style = MaterialTheme.typography.titleSmall,
-                  )
-                  UsernameText(
-                    reader.text("username"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-            LaunchedEffect(seenReaders.size, showSeenBy) {
-              if (showSeenBy && !seenLoading && m.optInt("seen_count") > seenReaders.size) {
-                seenLoading = true
-                vm.launch {
-                  try {
-                    val after = seenReaders.lastOrNull()?.optLong("id") ?: 0
-                    val cursor = if (after > 0) "after=$after&" else ""
-                    val more = vm.api.list("/messages/${m.optLong("id")}/seen?${cursor}limit=50")
-                    seenReaders = (seenReaders + more).distinctBy { it.optLong("id") }
-                  } finally {
-                    seenLoading = false
-                  }
-                }
-              }
-            }
-          }
-      },
-      confirmButton = { TextButton(onClick = { showSeenBy = false }) { Text("بستن") } },
-    )
+  if (showSeenBy) SeenByDialog(vm, m, seenCount) { showSeenBy = false }
   if (showReactionViewers)
     ReactionViewersDialog(vm, m) { showReactionViewers = false }
+}
+
+/**
+ * Who has seen a message: cursor pagination (after=user id) with a lazy
+ * infinite-scroll list, exactly like reaction viewers. The embedded
+ * seen_by seed is only a placeholder; the first server page replaces it,
+ * so an empty seed still fetches and a capped seed never truncates the
+ * list. Loading, end-of-list, error and retry are explicit.
+ */
+@Composable
+fun SeenByDialog(vm: MessengerViewModel, m: JSONObject, total: Int, onDismiss: () -> Unit) {
+  val pageSize = 50
+  var entries by
+    remember(m.optLong("id")) {
+      mutableStateOf(
+        m.optJSONArray("seen_by")?.objects().orEmpty().distinctBy { it.optLong("id") }
+      )
+    }
+  var loading by remember(m.optLong("id")) { mutableStateOf(false) }
+  var end by remember(m.optLong("id")) { mutableStateOf(false) }
+  var error by remember(m.optLong("id")) { mutableStateOf("") }
+  var fetched by remember(m.optLong("id")) { mutableStateOf(false) }
+  var cursor by remember(m.optLong("id")) { mutableLongStateOf(0L) }
+  var profileUser by remember(m.optLong("id")) { mutableStateOf<JSONObject?>(null) }
+  val scope = rememberCoroutineScope()
+  val listState = rememberLazyListState()
+  fun loadMore() {
+    if (loading || end) return
+    loading = true
+    error = ""
+    scope.launch {
+      try {
+        val after = cursor
+        val cursorParam = if (after > 0) "after=$after&" else ""
+        val more = vm.api.list("/messages/${m.optLong("id")}/seen?${cursorParam}limit=$pageSize")
+        val merged =
+          if (!fetched) more.distinctBy { it.optLong("id") }
+          else (entries + more).distinctBy { it.optLong("id") }
+        fetched = true
+        val nextCursor = more.lastOrNull()?.optLong("id") ?: after
+        if (more.size < pageSize || nextCursor <= after) end = true else cursor = nextCursor
+        entries = merged
+      } catch (e: Throwable) {
+        error = e.message ?: "بارگذاری بینندگان ناموفق بود"
+      } finally {
+        loading = false
+      }
+    }
+  }
+  LaunchedEffect(m.optLong("id")) { loadMore() }
+  InfiniteScrollEffect(listState, entries.size + 1) { if (error.isEmpty()) loadMore() }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(28.dp),
+    title = {
+      Text(
+        if (total > 0) "سین‌شده توسط (${compactCount(total.toLong())})" else "سین‌شده توسط",
+        fontWeight = FontWeight.Bold,
+      )
+    },
+    text = {
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (entries.isEmpty() && !loading && error.isEmpty())
+          item { Text("هنوز کسی این پیام را ندیده است.") }
+        itemsIndexed(
+          entries,
+          key = { i, e -> e.optLong("id").takeIf { it > 0 } ?: (-i - 1L) },
+        ) { _, reader ->
+          Row(
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .clickable { profileUser = reader }
+              .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Avatar(vm, reader.text("name"), reader.optLong("avatar_id"), 44)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  reader.text("name").ifBlank { reader.text("username") },
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                )
+                Badge(reader.text("badge"))
+                if (reader.optLong("id") == vm.userId && vm.userId > 0)
+                  Text(
+                    "تو",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SignalBlue,
+                    fontWeight = FontWeight.Bold,
+                  )
+              }
+              UsernameText(
+                reader.text("username"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+        if (loading)
+          item {
+            Row(
+              Modifier.fillMaxWidth().padding(vertical = 12.dp),
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              CircularProgressIndicator(Modifier.size(26.dp), color = SignalBlue)
+            }
+          }
+        if (error.isNotEmpty())
+          item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(error, color = MaterialTheme.colorScheme.error)
+              TextButton(onClick = { loadMore() }) { Text("تلاش دوباره") }
+            }
+          }
+      }
+    },
+    confirmButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+  )
+  profileUser?.let { user -> UserProfileDialog(vm, user) { profileUser = null } }
 }
 
 /**
@@ -1530,11 +1638,18 @@ fun PollCard(vm: MessengerViewModel, m: JSONObject, contentColor: Color) {
   )
 }
 
-private val linkRegex =
-  Regex(
-    """(?i)(https?://[^\s<>\[\](){}"']+|www\.[^\s<>\[\](){}"']+|[a-z0-9][a-z0-9.-]*\.(com|ir|net|org|io|app|dev|me|co|info|xyz|online|site|tv|gg|link|pro|ai|cloud|tech|store|blog|news|live|chat|social|world|today|agency|center|company|digital|email|group|host|in|us|uk|de|fr|ru|cn|jp|kr|tr|ae|sa|qa|kw|om|bh|iq|af|pk)(/[^\s<>\[\](){}"']*)?)""",
+private val linkPattern =
+  java.util.regex.Pattern.compile(
+    """(https?://[^\s<>\[\](){}"']+|www\.[^\s<>\[\](){}"']+|[a-z0-9][a-z0-9.-]*\.(com|ir|net|org|io|app|dev|me|co|info|xyz|online|site|tv|gg|link|pro|ai|cloud|tech|store|blog|news|live|chat|social|world|today|agency|center|company|digital|email|group|host|in|us|uk|de|fr|ru|cn|jp|kr|tr|ae|sa|qa|kw|om|bh|iq|af|pk)(/[^\s<>\[\](){}"']*)?)""",
+    java.util.regex.Pattern.CASE_INSENSITIVE,
   )
-private val mentionRegex = Regex("@[a-z][a-z0-9_]{2,31}")
+private val mentionPattern =
+  java.util.regex.Pattern.compile("""@[A-Za-z][A-Za-z0-9_]{2,31}""")
+private val markdownLinkPattern =
+  java.util.regex.Pattern.compile(
+    """\[([^\]]+)\]\((https?://[^)\s]+|www\.[^)\s]+|[a-z0-9.-]+\.[a-z]{2,}[^)\s]*)\)""",
+    java.util.regex.Pattern.CASE_INSENSITIVE,
+  )
 
 /**
  * Direction of one line by its first strong character, skipping emoji,
@@ -1547,142 +1662,243 @@ private val mentionRegex = Regex("@[a-z][a-z0-9_]{2,31}")
 private fun lineIsRtl(line: String): Boolean {
   for (ch in line) {
     when {
-      // Persian/Arabic/Hebrew letters and Arabic-Indic digits.
       (ch in '\u0590'..'\u05FF' ||
         ch in '\u0600'..'\u06FF' ||
         ch in '\u0750'..'\u077F' ||
         ch in '\u08A0'..'\u08FF' ||
         ch in '\uFB50'..'\uFDFF' ||
         ch in '\uFE70'..'\uFEFF') && (ch.isLetter() || ch.isDigit()) -> return true
-      // Latin (or any other) letters, ASCII digits, links and mentions
-      // (their first letter/digit decides) are LTR.
       ch.isLetter() || ch in '0'..'9' -> return false
-      // Emoji, symbols, punctuation, markdown: keep looking.
       else -> continue
     }
   }
   return true
 }
 
+/**
+ * Single-pass rich-text parser.
+ *
+ * The old implementation copied `text.substring(i)` and re-ran link,
+ * mention and seven marker searches over the whole remainder for every
+ * token: quadratic on a long, link-heavy message, repeated whenever the
+ * LazyColumn disposed and recreated the bubble. This scans the original
+ * string once with anchored matchers, only attempts link/mention matching
+ * at a word boundary (so fragments inside ss:// config tokens are not
+ * linkified), remembers markers with no closing pair instead of rescanning
+ * for them, and caps formatting nesting.
+ */
 private fun androidx.compose.ui.text.AnnotatedString.Builder.appendRich(
   text: String,
   primary: Color,
   monoBg: Color,
   revealedSpoilers: Set<Int> = emptySet(),
   spoilerBase: Int = 0,
+  start: Int = 0,
+  end: Int = text.length,
+  depth: Int = 0,
 ) {
-  var i = 0
-  fun findClose(marker: String, from: Int): Int = text.indexOf(marker, from)
-  while (i < text.length) {
-    val rest = text.substring(i)
-    when {
-      rest.startsWith("```") -> {
-        val end = findClose("```", i + 3)
-        if (end > i + 3) {
-          withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
-            appendRich(text.substring(i + 3, end).trim('\n'), primary, monoBg, revealedSpoilers, spoilerBase + i + 3)
-          }
-          i = end + 3
-          continue
-        }
-      }
-      rest.startsWith("`") -> {
-        val end = findClose("`", i + 1)
-        if (end > i + 1) {
-          pushStringAnnotation("mono", text.substring(i + 1, end))
-          withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
-            append(text.substring(i + 1, end))
-          }
-          pop()
-          i = end + 1
-          continue
-        }
-      }
-      rest.startsWith("||") -> {
-        val end = findClose("||", i + 2)
-        if (end > i + 2) {
-          val key = spoilerBase + i
-          pushStringAnnotation("spoiler", key.toString())
-          if (key in revealedSpoilers)
-            withStyle(SpanStyle(background = monoBg.copy(alpha = 0.55f))) {
-              appendRich(text.substring(i + 2, end), primary, monoBg, revealedSpoilers, spoilerBase + i + 2)
-            }
-          else
-            withStyle(SpanStyle(background = monoBg.copy(alpha = 0.95f), color = Color.Transparent)) {
-              append("▒".repeat((end - i - 2).coerceIn(3, 24)))
-            }
-          pop()
-          i = end + 2
-          continue
-        }
-      }
-      rest.startsWith("**") || rest.startsWith("__") || rest.startsWith("~~") -> {
-        val marker = rest.substring(0, 2)
-        val end = findClose(marker, i + 2)
-        if (end > i + 2) {
-          val style =
-            when (marker) {
-              "**" -> SpanStyle(fontWeight = FontWeight.Bold)
-              "__" -> SpanStyle(fontStyle = FontStyle.Italic)
-              else -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-            }
-          withStyle(style) { appendRich(text.substring(i + 2, end), primary, monoBg, revealedSpoilers, spoilerBase + i + 2) }
-          i = end + 2
-          continue
-        }
-      }
-      rest.startsWith("[") -> {
-        val m = Regex("""\[([^\]]+)\]\((https?://[^)\s]+|www\.[^)\s]+|[a-z0-9.-]+\.[a-z]{2,}[^)\s]*)\)""").find(rest)
-        if (m != null && m.range.first == 0) {
-          val url = m.groupValues[2]
-          pushStringAnnotation("url", if (url.startsWith("http")) url else "https://$url")
-          withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) {
-            appendRich(m.groupValues[1], primary, monoBg, revealedSpoilers, spoilerBase + i + 1)
-          }
-          pop()
-          i += m.range.last + 1
-          continue
-        }
-      }
+  if (start >= end) return
+  if (depth > 6) {
+    append(text.substring(start, end))
+    return
+  }
+  val deadMarkers = HashSet<String>()
+  fun findClose(marker: String, from: Int): Int {
+    if (marker in deadMarkers) return -1
+    val found = text.indexOf(marker, from)
+    if (found < 0 || found + marker.length > end) {
+      deadMarkers += marker
+      return -1
     }
-    val link = linkRegex.find(rest)
-    val mention = mentionRegex.find(rest)
-    val markerAt =
-      listOf("```", "`", "**", "__", "~~", "||", "[")
-        .map { rest.indexOf(it, 1) }
-        .filter { it > 0 }
-        .minOrNull()
-    val next =
-      listOfNotNull(
-        link?.let { it.range.first to ("url" to it) },
-        mention?.let { it.range.first to ("mention" to it) },
-      ).minByOrNull { it.first }
-    if (markerAt != null && (next == null || markerAt < next.first)) {
-      append(rest.substring(0, markerAt))
-      i += markerAt
+    return found
+  }
+  fun boundary(at: Int): Boolean =
+    at == start || text[at - 1].isWhitespace() || text[at - 1] in "([{\"'«<"
+  var i = start
+  while (i < end) {
+    // Markdown / formatting markers.
+    val marker =
+      when {
+        text.startsWith("```", i) -> "```"
+        text.startsWith("||", i) -> "||"
+        text.startsWith("**", i) -> "**"
+        text.startsWith("__", i) -> "__"
+        text.startsWith("~~", i) -> "~~"
+        text[i] == '`' -> "`"
+        else -> null
+      }
+    if (marker != null) {
+      val close = findClose(marker, i + marker.length)
+      if (close > i + marker.length) {
+        when (marker) {
+          "```" ->
+            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
+              append(text.substring(i + 3, close).trim('\n'))
+            }
+          "`" -> {
+            pushStringAnnotation("mono", text.substring(i + 1, close))
+            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = monoBg)) {
+              append(text.substring(i + 1, close))
+            }
+            pop()
+          }
+          "||" -> {
+            val key = spoilerBase + i
+            pushStringAnnotation("spoiler", key.toString())
+            if (key in revealedSpoilers)
+              withStyle(SpanStyle(background = monoBg.copy(alpha = 0.55f))) {
+                appendRich(text, primary, monoBg, revealedSpoilers, spoilerBase, i + 2, close, depth + 1)
+              }
+            else
+              withStyle(
+                SpanStyle(background = monoBg.copy(alpha = 0.95f), color = Color.Transparent)
+              ) {
+                append("▒".repeat((close - i - 2).coerceIn(3, 24)))
+              }
+            pop()
+          }
+          else -> {
+            val style =
+              when (marker) {
+                "**" -> SpanStyle(fontWeight = FontWeight.Bold)
+                "__" -> SpanStyle(fontStyle = FontStyle.Italic)
+                else -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+              }
+            withStyle(style) {
+              appendRich(
+                text, primary, monoBg, revealedSpoilers, spoilerBase,
+                i + marker.length, close, depth + 1,
+              )
+            }
+          }
+        }
+        i = close + marker.length
+        continue
+      }
+      // Unmatched marker: emit it literally and move on (no rescans).
+      append(marker)
+      i += marker.length
       continue
     }
-    if (next == null) {
-      append(rest)
-      break
+    if (text[i] == '[') {
+      val matcher = markdownLinkPattern.matcher(text).region(i, end)
+      if (matcher.lookingAt()) {
+        val url = matcher.group(2)
+        pushStringAnnotation("url", if (url.startsWith("http", true)) url else "https://$url")
+        withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) {
+          appendRich(
+            text, primary, monoBg, revealedSpoilers, spoilerBase,
+            matcher.start(1), matcher.end(1), depth + 1,
+          )
+        }
+        pop()
+        i = matcher.end()
+        continue
+      }
+      append('[')
+      i++
+      continue
     }
-    val (kind, m) = next.second
-    append(rest.substring(0, m.range.first))
-    var value = m.value
-    if (kind == "url") {
-      while (value.isNotEmpty() && value.last() in ".,;:!?؟،؛)]}»") value = value.dropLast(1)
-      pushStringAnnotation("url", if (value.startsWith("http")) value else "https://$value")
-      withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) { append(value) }
-      pop()
-      i += m.range.first + value.length
-    } else {
-      pushStringAnnotation("mention", value.drop(1))
-      withStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)) { append(value) }
-      pop()
-      i += m.range.last + 1
+    // Link / mention only at a word boundary.
+    if (boundary(i) && (text[i] == '@' || text[i].isLetterOrDigit())) {
+      if (text[i] == '@') {
+        val matcher = mentionPattern.matcher(text).region(i, end)
+        if (matcher.lookingAt()) {
+          val value = matcher.group()
+          pushStringAnnotation("mention", value.drop(1).lowercase())
+          withStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)) {
+            append(value)
+          }
+          pop()
+          i = matcher.end()
+          continue
+        }
+      } else {
+        // Cheap gate: a link needs a dot or scheme in this token. Scanning
+        // the token once here also gives the plain-run length on failure.
+        var tokenEnd = i
+        var hasDot = false
+        while (tokenEnd < end && !text[tokenEnd].isWhitespace()) {
+          if (text[tokenEnd] == '.') hasDot = true
+          tokenEnd++
+        }
+        if (hasDot) {
+          val matcher = linkPattern.matcher(text).region(i, end)
+          if (matcher.lookingAt()) {
+            var value = matcher.group()
+            while (value.isNotEmpty() && value.last() in ".,;:!?؟،؛)]}»")
+              value = value.dropLast(1)
+            if (value.isNotEmpty()) {
+              pushStringAnnotation(
+                "url",
+                if (value.startsWith("http", true)) value else "https://$value",
+              )
+              withStyle(SpanStyle(color = primary, textDecoration = TextDecoration.Underline)) {
+                append(value)
+              }
+              pop()
+              i += value.length
+              continue
+            }
+          }
+        }
+        // Plain word: consume it in one append, but stop before an inner
+        // formatting marker so a**b** still formats.
+        var wordEnd = i + 1
+        while (
+          wordEnd < tokenEnd &&
+            text[wordEnd] !in "`*_~|[" &&
+            !(text[wordEnd] == '|' )
+        ) wordEnd++
+        append(text.substring(i, wordEnd))
+        i = wordEnd
+        continue
+      }
     }
+    // Plain run until the next possible token start.
+    var j = i + 1
+    while (j < end) {
+      val ch = text[j]
+      if (ch in "`*_~|[" || ch == '\n') break
+      if (
+        (ch == '@' || ch.isLetterOrDigit()) &&
+          (text[j - 1].isWhitespace() || text[j - 1] in "([{\"'«<")
+      ) break
+      j++
+    }
+    append(text.substring(i, j))
+    i = j
   }
 }
+
+// Bounded process-wide cache: a long message scrolled off-screen and back
+// must not be re-parsed. Spoiler-revealed variants are not cached.
+private data class RichTextKey(val text: String, val primary: Color, val monoBg: Color, val spoilerBase: Int)
+
+private val richTextCache =
+  object : LinkedHashMap<RichTextKey, AnnotatedString>(96, 0.75f, true) {
+    override fun removeEldestEntry(
+      eldest: MutableMap.MutableEntry<RichTextKey, AnnotatedString>?
+    ): Boolean = size > 96
+  }
+
+private fun cachedRichText(
+  text: String,
+  primary: Color,
+  monoBg: Color,
+  revealedSpoilers: Set<Int>,
+  spoilerBase: Int,
+): AnnotatedString {
+  if (revealedSpoilers.isNotEmpty() || text.length < 80)
+    return buildAnnotatedString { appendRich(text, primary, monoBg, revealedSpoilers, spoilerBase) }
+  val key = RichTextKey(text, primary, monoBg, spoilerBase)
+  synchronized(richTextCache) { richTextCache[key]?.let { return it } }
+  val built = buildAnnotatedString { appendRich(text, primary, monoBg, revealedSpoilers, spoilerBase) }
+  synchronized(richTextCache) { richTextCache[key] = built }
+  return built
+}
+
+private data class TextLineGroup(val text: String, val rtl: Boolean, val base: Int)
 
 @Composable
 fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = MaterialTheme.colorScheme.onSurface, onLongClick: () -> Unit = {}, wide: Boolean = false, modifier: Modifier = Modifier) {
@@ -1690,65 +1906,113 @@ fun LinkedText(text: String, onMention: (String) -> Unit, color: Color = Materia
   val monoBg = color.copy(alpha = 0.18f)
   val context = LocalContext.current
   var revealedSpoilers by remember(text) { mutableStateOf<Set<Int>>(emptySet()) }
-  Column(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))) {
-    text.split("\n").forEachIndexed { lineIndex, line ->
-      val rtl = lineIsRtl(line)
-      val annotated =
-        remember(line, primary, monoBg, revealedSpoilers) {
-          buildAnnotatedString { appendRich(line, primary, monoBg, revealedSpoilers, lineIndex * 100000) }
-        }
-      // Per-line direction: Persian lines hug the right edge, English /
-      // number / link lines the left edge, inside the same bubble for
-      // both own and other messages. Alignment.CenterStart is the start
-      // edge of the line's own direction (right in RTL, left in LTR);
-      // using CenterEnd here under the app's RTL layout flipped sides.
-      CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalLayoutDirection provides
-          if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl
-          else androidx.compose.ui.unit.LayoutDirection.Ltr
-      ) {
-      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        var layoutResult by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-        Text(
-          annotated,
-          style =
-            MaterialTheme.typography.bodyLarge.copy(
-              color = color,
-              textAlign = TextAlign.Start,
-              textDirection =
-                if (rtl) androidx.compose.ui.text.style.TextDirection.Rtl
-                else androidx.compose.ui.text.style.TextDirection.Ltr,
-            ),
-          onTextLayout = { layoutResult = it },
-          modifier = Modifier.pointerInput(line, annotated) {
-            detectTapGestures(
-              onLongPress = { onLongClick() },
-              onTap = { pos ->
-                val offset = layoutResult?.getOffsetForPosition(pos) ?: return@detectTapGestures
-                run {
-            annotated.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
-              val key = it.item.toIntOrNull() ?: -1
-              revealedSpoilers = if (key in revealedSpoilers) revealedSpoilers - key else revealedSpoilers + key
-            }
-              ?: annotated.getStringAnnotations("mono", offset, offset).firstOrNull()?.let {
-                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("mono", it.item))
-                android.widget.Toast.makeText(context, "کپی شد ✓", android.widget.Toast.LENGTH_SHORT).show()
-              }
-              ?: annotated.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
-              runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item))) }
-            }
-              ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
-                onMention(it.item)
-              }
-                }
-              },
-            )
-          },
-        )
-      }
+  // Very long messages start collapsed: measuring/laying out thousands of
+  // characters (often dozens of config links) inside a scrolling list is
+  // the visible jank. The full text is one tap away and copy/actions in
+  // the message menu always use the complete body.
+  val collapsible = !wide && text.length > 1400
+  var expanded by remember(text) { mutableStateOf(false) }
+  val displayText =
+    remember(text, collapsible, expanded) {
+      if (!collapsible || expanded) text
+      else {
+        val cut = text.lastIndexOf('\n', 1200).takeIf { it > 700 }
+          ?: text.lastIndexOf(' ', 1200).takeIf { it > 700 }
+          ?: 1200
+        text.substring(0, cut).trimEnd() + "…"
       }
     }
+  // Consecutive lines with the same direction share one Text/layout/pointer
+  // handler instead of one composition per line.
+  val groups =
+    remember(displayText) {
+      val out = mutableListOf<TextLineGroup>()
+      var base = 0
+      for (line in displayText.split("\n")) {
+        val rtl = lineIsRtl(line)
+        val last = out.lastOrNull()
+        if (last != null && last.rtl == rtl)
+          out[out.lastIndex] = last.copy(text = last.text + "\n" + line)
+        else out += TextLineGroup(line, rtl, base)
+        base += line.length + 1
+      }
+      out
+    }
+  val useIntrinsic = !wide && displayText.length <= 280 && groups.size <= 4
+  Column(modifier.then(if (useIntrinsic) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())) {
+    groups.forEach { group ->
+      val annotated =
+        remember(group, primary, monoBg, revealedSpoilers) {
+          cachedRichText(group.text, primary, monoBg, revealedSpoilers, group.base)
+        }
+      val currentAnnotated by rememberUpdatedState(annotated)
+      val currentRevealed by rememberUpdatedState(revealedSpoilers)
+      val currentOnMention by rememberUpdatedState(onMention)
+      val currentOnLongClick by rememberUpdatedState(onLongClick)
+      CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides
+          if (group.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl
+          else androidx.compose.ui.unit.LayoutDirection.Ltr
+      ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+          // Plain holder, not snapshot state: writing layout results must
+          // not recompose the text that produced them.
+          val layoutHolder =
+            remember(group.text) {
+              arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1)
+            }
+          Text(
+            annotated,
+            style =
+              MaterialTheme.typography.bodyLarge.copy(
+                color = color,
+                textAlign = TextAlign.Start,
+                textDirection =
+                  if (group.rtl) androidx.compose.ui.text.style.TextDirection.Rtl
+                  else androidx.compose.ui.text.style.TextDirection.Ltr,
+              ),
+            onTextLayout = { layoutHolder[0] = it },
+            modifier = Modifier.pointerInput(group.text) {
+              detectTapGestures(
+                onLongPress = { currentOnLongClick() },
+                onTap = { pos ->
+                  val offset =
+                    layoutHolder[0]?.getOffsetForPosition(pos) ?: return@detectTapGestures
+                  val current = currentAnnotated
+                  current.getStringAnnotations("spoiler", offset, offset).firstOrNull()?.let {
+                    val key = it.item.toIntOrNull() ?: -1
+                    revealedSpoilers =
+                      if (key in currentRevealed) currentRevealed - key
+                      else currentRevealed + key
+                  }
+                    ?: current.getStringAnnotations("mono", offset, offset).firstOrNull()?.let {
+                      val clipboard =
+                        context.getSystemService(android.content.ClipboardManager::class.java)
+                      clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("mono", it.item)
+                      )
+                      android.widget.Toast.makeText(context, "کپی شد ✓", android.widget.Toast.LENGTH_SHORT)
+                        .show()
+                    }
+                    ?: current.getStringAnnotations("url", offset, offset).firstOrNull()?.let {
+                      runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.item)))
+                      }
+                    }
+                    ?: current.getStringAnnotations("mention", offset, offset).firstOrNull()?.let {
+                      currentOnMention(it.item)
+                    }
+                },
+              )
+            },
+          )
+        }
+      }
+    }
+    if (collapsible)
+      TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "نمایش کمتر" else "نمایش کامل پیام", fontWeight = FontWeight.Bold)
+      }
   }
 }
 
@@ -1769,11 +2033,21 @@ fun MediaTile(
   val mediaId = media.optLong("id")
   when {
     (media.text("kind") == "image" || media.text("kind") == "avatar") && mediaId > 0 -> {
+      val imageRequest =
+        remember(mediaId, vm.api.store.token) {
+          ImageRequest.Builder(context)
+            .data(vm.api.mediaUrl(mediaId))
+            .addHeader("Authorization", "Bearer " + vm.api.store.token)
+            .size(780, 900)
+            .memoryCacheKey("media-$mediaId-780")
+            .diskCacheKey("media-$mediaId")
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+        }
       AsyncImage(
-        ImageRequest.Builder(context)
-          .data(vm.api.mediaUrl(mediaId))
-          .addHeader("Authorization", "Bearer " + vm.api.store.token)
-          .build(),
+        imageRequest,
         contentDescription = media.text("name"),
         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         modifier =

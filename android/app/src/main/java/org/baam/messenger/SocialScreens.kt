@@ -845,18 +845,21 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
         item {
           val slugAvailability =
             rememberAvailability(vm, "conversation", slug, current = c.text("slug"))
+          val slugError =
+            if ((public || slug.isNotBlank()) && !isValidUsernameId(slug)) UsernameIdErrorFa
+            else slugAvailability.error
           Field(title, { title = it }, "عنوان")
           Spacer(Modifier.height(10.dp))
           Field(convBio, { if (it.length <= 500) convBio = it }, "بیو")
           Spacer(Modifier.height(10.dp))
-          Field(slug, { slug = it }, "آیدی عمومی", error = slugAvailability.error)
+          Field(slug, { slug = it }, "آیدی عمومی", error = slugError)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(public, { public = it }, colors = signalSwitchColors())
             Text("عمومی و قابل‌جستجو")
           }
           Button(
             onClick = {
-              if (slugAvailability.error != null || slugAvailability.checking)
+              if (slugError != null || slugAvailability.checking)
                 return@Button
               vm.launch {
                 vm.selected =
@@ -866,14 +869,14 @@ fun ChatInfoScreen(vm: MessengerViewModel, onBack: () -> Unit) {
                     obj(
                       "title" to title,
                       "bio" to convBio,
-                      "slug" to slug,
+                      "slug" to normalizeUsernameId(slug),
                       "visibility" to if (public) "public" else "private",
                     ),
                   )
                 vm.error = "اطلاعات با موفقیت ذخیره شد ✓"
               }
             },
-            enabled = slugAvailability.error == null && !slugAvailability.checking,
+            enabled = slugError == null && !slugAvailability.checking,
             shape = RoundedCornerShape(22.dp),
             colors = signalButtonColors(),
           ) {

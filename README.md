@@ -39,7 +39,7 @@
 - 🗄️ PostgreSQL or MariaDB — your choice
 - 📦 Offline Linux installation; Docker, systemd, and Nginx ready
 
-> The current version is **0.4.13**, including the React/PWA web client in [`web/`](web/) (live at https://web.baamapp.org, API https://api.baamapp.org). End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
+> The current version is **0.4.14**, including the React/PWA web client in [`web/`](web/) (live at https://web.baamapp.org, API https://api.baamapp.org). End-to-end encryption (E2EE) and voice/video calls are not implemented yet; see [Architecture](docs/ARCHITECTURE.fa.md) and [Validation](docs/VALIDATION.md) for the exact scope and limitations.
 
 ## 🚀 Quick start
 
@@ -52,7 +52,7 @@ cd server
 go mod download
 go test ./...
 cd ..
-bash scripts/build-release.sh 0.4.13
+bash scripts/build-release.sh 0.4.14
 ```
 
 Build the Android app (JDK 17+, Android SDK 37):

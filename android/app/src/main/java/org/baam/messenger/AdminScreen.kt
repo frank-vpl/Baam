@@ -200,6 +200,8 @@ fun UserDialog(
   var confirmSave by remember { mutableStateOf(false) }
   val usernameAvailability =
     rememberAvailability(vm, "user", username, current = user.text("username"))
+  val usernameError =
+    if (!isValidUsernameId(username)) UsernameIdErrorFa else usernameAvailability.error
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("کاربر #${user.optLong("id")}") },
@@ -209,7 +211,7 @@ fun UserDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Field(name, { name = it }, "نام")
-        Field(username, { username = it }, "آیدی", error = usernameAvailability.error)
+        Field(username, { username = it }, "آیدی", error = usernameError)
         Field(email, { email = it }, "ایمیل")
         Field(role, { role = it }, "شماره نقش")
         OutlinedTextField(
@@ -230,10 +232,10 @@ fun UserDialog(
     confirmButton = {
       TextButton(
         onClick = {
-          if (usernameAvailability.error == null && !usernameAvailability.checking)
+          if (usernameError == null && !usernameAvailability.checking)
             confirmSave = true
         },
-        enabled = usernameAvailability.error == null && !usernameAvailability.checking,
+        enabled = usernameError == null && !usernameAvailability.checking,
       ) { Text("ذخیره") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
@@ -253,7 +255,7 @@ fun UserDialog(
             val body =
               obj(
                 "name" to name,
-                "username" to username,
+                "username" to normalizeUsernameId(username),
                 "email" to email,
                 "role_id" to r,
                 "badge" to badge,
